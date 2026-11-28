@@ -170,6 +170,24 @@ PK `(connection_id, user_id)`, `last_read_at`. Participants can read both marker
 
 `list_conversations()` (SECURITY INVOKER) returns the caller's accepted connections with partner id, last message, unread count and the partner's read marker. Both tables are in the `supabase_realtime` publication. Migration: `20261128000000_partner_chat.sql`.
 
+### `session_notes` (AI session notes)
+
+| Column          | Type        | Notes                                                  |
+| --------------- | ----------- | ------------------------------------------------------ |
+| `id`            | uuid PK     |                                                        |
+| `connection_id` | uuid FK     | → `connections.id`, cascade delete                     |
+| `author_id`     | uuid FK     | → `auth.users`, defaults to `auth.uid()`               |
+| `title`         | text        | 1–120 chars                                            |
+| `summary`       | text        | 1–2000 chars                                           |
+| `topics`        | text[]      | ≤ 8                                                    |
+| `action_items`  | jsonb       | array ≤ 10 of `{ task, owner: author\|partner\|both }` |
+| `next_session`  | text        | nullable, ≤ 600 chars                                  |
+| `source`        | text        | `ai` or `template`                                     |
+| `message_count` | integer     | messages summarised                                    |
+| `created_at`    | timestamptz | index `(connection_id, created_at desc)`               |
+
+RLS: both participants can select. Insert is allowed only as yourself, as a participant, on an `accepted` connection. Only the author can delete. There is no update: notes are immutable. Migration: `20261129000000_session_notes.sql`.
+
 ### `connections`
 
 Partner connection requests and their lifecycle.

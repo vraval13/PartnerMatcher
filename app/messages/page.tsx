@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default async function MessagesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ c?: string | string[] }>;
+  searchParams: Promise<{ c?: string | string[]; notes?: string | string[] }>;
 }) {
   await connection();
 
@@ -24,8 +24,14 @@ export default async function MessagesPage({
   } = await db.auth.getUser();
   if (!user) redirect("/signin");
 
-  const { c } = await searchParams;
+  const { c, notes } = await searchParams;
   const initialId = typeof c === "string" ? c : null;
 
-  return <MessagesClient user={user} initialConversationId={initialId} />;
+  return (
+    <MessagesClient
+      user={user}
+      initialConversationId={initialId}
+      initialNotesOpen={Boolean(initialId) && notes === "1"}
+    />
+  );
 }

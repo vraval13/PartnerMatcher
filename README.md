@@ -30,7 +30,7 @@ Configure the team's Supabase URL and publishable key in `.env.local`, then open
 >
 > - Never commit `.env.local` or any `.env*` file
 > - Never place `SUPABASE_SERVICE_ROLE_KEY` in a `NEXT_PUBLIC_` variable
-> - `GEMINI_API_KEY` (optional, enables AI topic tags, Smart Connect drafts, and goal-from-sentence) is server-only — never place it in a `NEXT_PUBLIC_` variable
+> - `GEMINI_API_KEY` (optional, enables AI topic tags, Smart Connect drafts, goal-from-sentence, the Study Buddy agent and AI session notes) is server-only — never place it in a `NEXT_PUBLIC_` variable
 > - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (optional, enable video meetings) are server-only — the browser only ever receives a short-lived room token
 > - OAuth providers and email confirmation are configured in Supabase Authentication, not by a frontend flag
 > - `docs/sql/` is gitignored — it contains the full schema with sensitive structure
@@ -453,6 +453,21 @@ Accepted partners can now talk and meet without leaving PartnerMatcher.
 - **Video meetings** (`/meet/[id]`) — LiveKit rooms per connection with a device check, grid/focus layouts and screen share. The server signs 2-hour single-room tokens; starting a call drops a **Join** card into the chat.
 - **Setup** — apply `20261128000000_partner_chat.sql`, make sure Realtime is enabled for the project, and set `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` (a free LiveKit Cloud project works). Without LiveKit keys, chat works and calls return a clear 503.
 - 15 new tests — total **283 tests**.
+
+### Sprint 7 — Study Buddy agent & AI session notes
+
+**Version 0.12.0**
+
+- **Study Buddy** (`/assistant`) is an agentic AI assistant.
+  - You describe what you want. Gemini plans it and calls PartnerMatcher's own tools through function calling: your goals, matching, Smart Connect drafts, requests and session notes. Each step is shown live.
+  - Partner requests and chat messages are only _proposed_. You edit and approve each one before anything is sent.
+  - Tools run as you, so RLS and the existing checks still apply.
+- **AI session notes**: a **✨ Notes** drawer in every chat.
+  - Gemini summarises the chat, plus what you covered on the call, into a summary, action items and a plan for the next session.
+  - Both partners see the notes, and Study Buddy uses them to plan the next session.
+  - Names are never sent to the model.
+- **Setup**: apply `20261129000000_session_notes.sql`. Both features use the existing `GEMINI_API_KEY`. Without it, Study Buddy shows a notice and session notes fall back to template summaries.
+- 24 new tests — total **307 tests**.
 
 ---
 

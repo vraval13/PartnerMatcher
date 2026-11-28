@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel, User } from "@supabase/supabase-js";
 import { PageLayout } from "@/app/components/PageLayout";
 import { createClient } from "@/lib/supabase/client";
+import { NotesPanel } from "./NotesPanel";
 import {
   MAX_MESSAGE_LENGTH,
   mergeMessages,
@@ -143,9 +144,11 @@ type ThreadResponse = {
 export default function MessagesClient({
   user,
   initialConversationId,
+  initialNotesOpen = false,
 }: {
   user: User;
   initialConversationId: string | null;
+  initialNotesOpen?: boolean;
 }) {
   const router = useRouter();
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
@@ -365,13 +368,14 @@ export default function MessagesClient({
         </section>
 
         {/* ── Thread ── */}
-        <section className="flex min-w-0 flex-1 flex-col" aria-label="Conversation">
+        <section className="relative flex min-w-0 flex-1 flex-col" aria-label="Conversation">
           {activeId ? (
             <Thread
               key={activeId}
               connectionId={activeId}
               me={user.id}
               fallbackName={active?.partner_name ?? null}
+              openNotes={initialNotesOpen && activeId === initialConversationId}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
@@ -403,12 +407,16 @@ function Thread({
   connectionId,
   me,
   fallbackName,
+  openNotes = false,
 }: {
   connectionId: string;
   me: string;
   fallbackName: string | null;
+  openNotes?: boolean;
 }) {
   const router = useRouter();
+  const [notesOpen, setNotesOpen] = useState(openNotes);
+  const closeNotes = useCallback(() => setNotesOpen(false), []);
   const [info, setInfo] = useState<ThreadInfo | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -629,6 +637,20 @@ function Thread({
           </p>
         </div>
         <button
+          type="button"
+          onClick={() => setNotesOpen((o) => !o)}
+          aria-expanded={notesOpen}
+          className="flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition hover:opacity-80"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--border-card)",
+            color: "var(--text-sub)",
+          }}
+          title="AI session notes"
+        >
+          ✨ Notes
+        </button>
+        <button
           onClick={startCall}
           disabled={!canMessage}
           className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
@@ -639,6 +661,15 @@ function Thread({
           Video call
         </button>
       </header>
+
+      {notesOpen && (
+        <NotesPanel
+          connectionId={connectionId}
+          partnerName={partnerName}
+          canGenerate={canMessage}
+          onClose={closeNotes}
+        />
+      )}
 
       {/* Messages */}
       <div

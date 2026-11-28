@@ -54,6 +54,13 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
           <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
       );
+    case "sparkles":
+      return (
+        <svg {...common}>
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+          <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" />
+        </svg>
+      );
     case "clock":
       return (
         <svg {...common}>
@@ -105,6 +112,7 @@ export function Sidebar({ user, onSignOut }: { user: User; onSignOut: () => void
     { label: "Availability", href: "/availability", icon: "clock" },
     { label: "Requests", href: "/requests", icon: "inbox" },
     { label: "Messages", href: "/messages", icon: "chat" },
+    { label: "Study Buddy", href: "/assistant", icon: "sparkles" },
     { label: "My Courses", href: "/profile/courses", icon: "book" },
   ];
 

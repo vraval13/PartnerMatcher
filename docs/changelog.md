@@ -5,6 +5,29 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.12.0] — 2026-11-28 (Study Buddy agent & AI session notes)
+
+### Added
+
+- **Study Buddy** (`/assistant`), an agentic AI assistant built on Gemini function calling
+  - The student states a goal ("find me a partner for Big Data and suggest a time"). Gemini plans the steps and calls PartnerMatcher's own tools in a loop (at most 6 steps and 4 calls per step), then answers.
+  - Read tools: `list_my_goals`, `find_matches`, `draft_request` (Smart Connect), `list_my_connections` and `get_session_notes`. Each wraps an existing handler and runs with the student's own Supabase client, so RLS, validation and rate limits still apply.
+  - Action tools only _propose_: `propose_connection_request` and `propose_message` return approval cards, and nothing is sent until the student clicks **Approve & send**. Proposed times must come from computed shared availability windows.
+  - Live step trace: every tool call streams to the page as NDJSON, showing its name, status, a short result and its duration.
+  - Prompt-injection safety: other students' text is treated as data, user ids are never shown to the model, and nothing can be sent without the student's approval.
+  - `POST /api/v1/agent` (`lib/agent/*`) returns 401, 422 (`INVALID_JSON` or `INVALID_MESSAGE`), 429 (6 requests per minute) or 503 (`AI_UNAVAILABLE`).
+- **AI session notes** in `/messages`
+  - A **✨ Notes** drawer in each chat. Gemini summarises the last 80 messages, plus optional notes the student types about the video call, into a title, summary, topics, action items (owner shown as "You", the partner, or "Both") and a plan for the next session.
+  - The transcript sent to Gemini uses "Student A" and "Student B" instead of names or ids. If the AI fails, deterministic template notes are saved instead.
+  - Both partners see the notes. Only the author can delete them. Leaving a video call opens the drawer.
+  - Study Buddy reads past notes to plan the next session.
+  - `GET|POST /api/v1/connections/[id]/notes` and `DELETE /api/v1/connections/[id]/notes/[noteId]` (`lib/ai/session-notes.ts`) return 409 (`CHAT_CLOSED`), 422 (`NOTES_TOO_LONG` or `NOT_ENOUGH_CONTENT`) or 429 (5 requests per minute).
+- **Study Buddy** entry in the sidebar.
+- Migration `20261129000000_session_notes.sql` adds the `session_notes` table with RLS: participants can read, only the author on an accepted connection can insert, and only the author can delete.
+- New tests: `tests/agent.test.ts` (14), `tests/session-notes.test.ts` (9) and `tests/session-notes-database.test.ts` (1, real Postgres RLS). The total is now **307 tests**.
+
+---
+
 ## [0.11.0] — 2026-11-28 (Partner Chat & Live Meetings)
 
 ### Added
