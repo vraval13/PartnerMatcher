@@ -572,6 +572,43 @@ function MessageQuote({ message }: { message: string | null }) {
   );
 }
 
+/** Chat and video-call shortcuts for an accepted connection. */
+function PartnerActions({ connectionId }: { connectionId: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Link
+        href={`/messages?c=${connectionId}`}
+        className={`${btnBase} border hover:opacity-90`}
+        style={ghostStyle}
+      >
+        <Icon
+          d={
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+          }
+          size={13}
+        />
+        Message
+      </Link>
+      <Link
+        href={`/meet/${connectionId}?start=1`}
+        className={`${btnBase} shadow-sm hover:opacity-90`}
+        style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+      >
+        <Icon
+          d={
+            <>
+              <path d="m22 8-6 4 6 4V8Z" />
+              <rect x="2" y="6" width="14" height="12" rx="2" />
+            </>
+          }
+          size={13}
+        />
+        Video call
+      </Link>
+    </div>
+  );
+}
+
 function ReceivedCard({
   req,
   respondBusy,
@@ -608,7 +645,7 @@ function ReceivedCard({
           title={formatDate(req.created_at)}
         >
           Received {timeAgo(req.created_at)}
-          {!isPending && (
+          {!isPending && req.status !== "accepted" && (
             <span className="ml-2 opacity-70">
               · {STATUS_LABEL[req.status]} — no further action required
             </span>
@@ -640,6 +677,7 @@ function ReceivedCard({
             </button>
           </div>
         )}
+        {req.status === "accepted" && <PartnerActions connectionId={req.id} />}
       </div>
     </CardShell>
   );
@@ -730,6 +768,7 @@ function SentCard({
               Cancel request
             </button>
           ))}
+        {req.status === "accepted" && <PartnerActions connectionId={req.id} />}
       </div>
     </CardShell>
   );

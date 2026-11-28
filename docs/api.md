@@ -258,13 +258,65 @@ Errors: `400` validation, `409` email taken, `404` in production.
 
 ---
 
+## Partner chat & meetings
+
+All routes require a session and return `Cache-Control: private, no-store`. A connection id the caller doesn't participate in returns `404 CONVERSATION_NOT_FOUND` (never 403, so ids can't be probed).
+
+### `GET /api/v1/conversations`
+
+Accepted connections, newest activity first.
+
+```json
+{
+  "conversations": [
+    {
+      "connection_id": "uuid",
+      "partner_id": "uuid",
+      "partner_name": "Pat",
+      "session_topic": "Graphs",
+      "connected_at": "2026-11-27T10:00:00Z",
+      "last_message": {
+        "body": "see you at 5",
+        "kind": "text",
+        "sender_id": "uuid",
+        "created_at": "…"
+      },
+      "unread_count": 3,
+      "partner_last_read_at": null
+    }
+  ],
+  "unread_total": 3
+}
+```
+
+### `GET /api/v1/connections/[id]/messages?before=<ISO>&limit=<1-100>`
+
+Newest page (default 50) in ascending order, plus `has_more`, `me`, `partner_last_read_at` and `connection` (`partner_name`, `session_topic`, `status`, `can_message`). History stays readable after a connection closes; `can_message` is then `false`. `422` for an invalid `before`.
+
+### `POST /api/v1/connections/[id]/messages`
+
+Body `{ "body": "text" }` → `201 { "message": { … } }`. The body is trimmed and blank-line runs collapsed. Errors: `422 EMPTY_MESSAGE | MESSAGE_TOO_LONG | INVALID_JSON`, `409 CHAT_CLOSED` (not accepted), `429 RATE_LIMITED` (30/min).
+
+### `POST /api/v1/connections/[id]/read`
+
+Sets the caller's read marker to now → `{ "last_read_at": "…" }`.
+
+### `POST /api/v1/connections/[id]/call`
+
+Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, expires_at }`. Signs a LiveKit token (2 h) for room `pm-connection-<id>` only, identity = user id, name from the matching goal. `announce` posts a `call` message so the partner can join from the chat. Errors: `409 CHAT_CLOSED`, `429 RATE_LIMITED` (10/min), `503 CALL_UNAVAILABLE` (LiveKit env not set).
+
+---
+
 ## Environment variables
 
-| Variable                               | Where used       | Notes                                                          |
-| -------------------------------------- | ---------------- | -------------------------------------------------------------- |
-| `NEXT_PUBLIC_SUPABASE_URL`             | Browser + server | Project URL from Supabase dashboard                            |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser + server | Anon/public key — safe to expose                               |
-| `SUPABASE_SERVICE_ROLE_KEY`            | Server only      | Never sent to the browser; only used by the dev register route |
+| Variable                                 | Where used       | Notes                                                          |
+| ---------------------------------------- | ---------------- | -------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`               | Browser + server | Project URL from Supabase dashboard                            |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`   | Browser + server | Anon/public key — safe to expose                               |
+| `SUPABASE_SERVICE_ROLE_KEY`              | Server only      | Never sent to the browser; only used by the dev register route |
+| `GEMINI_API_KEY` / `GEMINI_MODEL`        | Server only      | Optional — AI topic tags, Smart Connect, goal-from-sentence    |
+| `LIVEKIT_URL`                            | Server only      | `wss://<project>.livekit.cloud`; returned with each call token |
+| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Server only      | Sign meeting tokens; without them calls return 503             |
 
 ---
 

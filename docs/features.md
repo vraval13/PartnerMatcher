@@ -224,7 +224,21 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 
 ---
 
-## Phase 3 — Collaboration 📋
+## Phase 3 — Collaboration
+
+### ✅ Partner Chat (`/messages`)
+
+- One-to-one chat for accepted connections only (enforced by API and RLS)
+- Real-time delivery, typing indicator, unread badges (sidebar + list), "Seen" receipts
+- Conversation search, paginated history, day separators; closed connections become read-only
+- Entry points: sidebar "Messages", **Message** on accepted requests
+
+### ✅ Live Video Meetings (`/meet/[id]`)
+
+- LiveKit rooms per connection; the server signs short-lived, single-room tokens
+- Camera/mic check before joining; grid/focus view, screen share, device switching
+- Starting a call posts a **Join** card into the chat for the partner
+- Entry points: **Video call** in the chat header and on accepted requests
 
 ### 📋 Study Session Scheduling
 

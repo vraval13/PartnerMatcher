@@ -151,6 +151,25 @@ Weekly recurring windows. Stored in UTC; `profiles.timezone` used for display.
 - Course-topic candidates are eligible when `topic_key` matches **or** `topic_tags` overlap (same institution and course); `matching_goal_is_paused()` applies the same rule
 - Migration `20261126000000_ai_topic_tags.sql` backfills existing course goals with keyword tags
 
+### `connection_messages` (partner chat)
+
+| Column          | Type        | Notes                                             |
+| --------------- | ----------- | ------------------------------------------------- |
+| `id`            | uuid PK     |                                                   |
+| `connection_id` | uuid FK     | → `connections.id`, cascade delete                |
+| `sender_id`     | uuid FK     | → `auth.users`, defaults to `auth.uid()`          |
+| `kind`          | text        | `text` or `call` (call-started card)              |
+| `body`          | text        | 1–2000 chars after trimming                       |
+| `created_at`    | timestamptz | index `(connection_id, created_at desc, id desc)` |
+
+RLS: participants of the connection can select; insert only as yourself and only while the connection is `accepted`. No update/delete (messages are immutable).
+
+### `connection_reads` (read receipts)
+
+PK `(connection_id, user_id)`, `last_read_at`. Participants can read both markers; each user can insert/update only their own.
+
+`list_conversations()` (SECURITY INVOKER) returns the caller's accepted connections with partner id, last message, unread count and the partner's read marker. Both tables are in the `supabase_realtime` publication. Migration: `20261128000000_partner_chat.sql`.
+
 ### `connections`
 
 Partner connection requests and their lifecycle.

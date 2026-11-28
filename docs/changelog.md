@@ -5,6 +5,29 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.11.0] — 2026-11-28 (Partner Chat & Live Meetings)
+
+### Added
+
+- **One-to-one chat** (`/messages`) between the two students of an **accepted** connection
+  - Split view: conversation list (search, last-message preview, unread badges, newest activity first) and a live thread (day separators, grouped bubbles, "Seen" receipt on your latest message, typing indicator, "Load earlier messages", Enter to send / Shift+Enter for a new line, 2000-char limit)
+  - Real time through Supabase Realtime: Postgres Changes on `connection_messages` / `connection_reads` (delivered under RLS) and a broadcast typing signal that carries no message content
+  - Closed connections (cancelled / rejected / blocked) keep their history readable but stop accepting messages
+  - `GET /api/v1/conversations`, `GET|POST /api/v1/connections/[id]/messages`, `POST /api/v1/connections/[id]/read` (`lib/chat/http.ts`) — 401 / 404 (`CONVERSATION_NOT_FOUND`) / 409 (`CHAT_CLOSED`) / 422 (`EMPTY_MESSAGE`, `MESSAGE_TOO_LONG`) / 429 (30 messages/min)
+- **Live video meetings** (`/meet/[id]`) with LiveKit
+  - Device check first (camera / mic preview and selection), then a full-screen `VideoConference` room: grid and focus layouts, screen share, mute, device switching, in-call chat
+  - `POST /api/v1/connections/[id]/call` (`lib/chat/call.ts`) signs a 2-hour token for **one room** (`pm-connection-<id>`) as the signed-in user, only for participants of an accepted connection; no room create / list / admin grants. 503 `CALL_UNAVAILABLE` when LiveKit isn't configured; 429 at 10/min
+  - Starting a call posts a "call" card in the chat so the partner gets a **Join** button instantly
+- **Entry points** — "Messages" in the sidebar with a live unread badge; **Message** and **Video call** buttons on accepted requests in `/requests`; **Video call** in each chat header
+- Migration `20261128000000_partner_chat.sql` — `connection_messages`, `connection_reads`, `list_conversations()` RPC, Realtime publication
+- `tests/partner-chat.test.ts` (14) and `tests/partner-chat-database.test.ts` (1, real Postgres RLS) — total **283 tests**
+
+### Changed
+
+- New server-only env vars `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; new deps `livekit-server-sdk`, `livekit-client`, `@livekit/components-react`, `@livekit/components-styles`
+
+---
+
 ## [0.10.0] — 2026-11-28 (Smart Connect & Goal from One Sentence)
 
 ### Added
