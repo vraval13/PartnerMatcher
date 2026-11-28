@@ -240,6 +240,18 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 - Starting a call posts a **Join** card into the chat for the partner
 - Entry points: **Video call** in the chat header and on accepted requests
 
+### ✅ AI Session Notes (`/messages` → ✨ Notes)
+
+- Gemini turns the recent chat, plus the student's notes about the call, into a title, summary, topics, action items and a next-session plan
+- Shared with both partners; the author can delete their own notes; the drawer opens automatically after leaving a call
+- Privacy: the transcript uses "Student A" and "Student B", never names or ids; if the AI fails, template notes are saved instead
+
+### ✅ Study Buddy Agent (`/assistant`)
+
+- An agentic assistant: Gemini plans the steps and calls the app's own tools (goals, matching, Smart Connect, requests, session notes) in a loop, showing each step live
+- Human in the loop: requests and messages are only _proposed_, and the student edits and approves each one before it is sent
+- Tools run as the signed-in student, so RLS and the existing validation and rate limits apply; it is bounded to 6 steps and 4 calls per step
+
 ### 📋 Study Session Scheduling
 
 - Date/time picker (timezone-aware, shows partner availability)

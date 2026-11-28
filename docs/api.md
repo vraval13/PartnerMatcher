@@ -307,6 +307,66 @@ Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, 
 
 ---
 
+## AI session notes
+
+### `GET /api/v1/connections/[id]/notes`
+
+Returns `{ notes: SessionNote[] }` (newest first, up to 20) to either participant. Each note contains `{ id, title, summary, topics, action_items: [{ task, owner: "author"|"partner"|"both" }], next_session, source: "ai"|"template", message_count, created_at, author_id, mine }`. The `owner` value is relative to the note's author.
+
+### `POST /api/v1/connections/[id]/notes`
+
+The body is `{ "extra_notes": "what we covered on the call" }`. The field is optional and holds up to 2000 characters.
+
+The handler summarises the last 80 messages plus `extra_notes` with Gemini. The transcript is anonymised as Student A and Student B. If the AI is unavailable or its output is invalid, the handler falls back to template notes.
+
+It returns `201 { note }`.
+
+Errors:
+
+- `409 CHAT_CLOSED` when the connection is not accepted.
+- `422 NOTES_TOO_LONG`.
+- `422 NOT_ENOUGH_CONTENT` when there are fewer than 2 text messages and fewer than 20 characters of notes.
+- `429 RATE_LIMITED` at 5 requests per minute.
+
+### `DELETE /api/v1/connections/[id]/notes/[noteId]`
+
+Only the author can delete a note. Returns `{ id, deleted: true }`, or `404 NOTE_NOT_FOUND`.
+
+---
+
+## Study Buddy agent
+
+### `POST /api/v1/agent`
+
+The body is `{ message, history?: [{ role: "user"|"assistant", text }], timezone? }`.
+
+- `message` holds up to 1000 characters.
+- The client sends `history`. The server keeps no state and keeps at most the last 12 turns.
+- An invalid `timezone` falls back to `America/New_York`.
+
+The response is `application/x-ndjson`, with one event per line:
+
+```json
+{"type":"thought","step":1,"text":"…"}
+{"type":"tool_call","step":1,"id":"…","name":"find_matches","kind":"read","args":{…}}
+{"type":"tool_result","step":1,"id":"…","name":"find_matches","ok":true,"summary":"Found 3 partners…","ms":412}
+{"type":"proposal","id":"…","proposal":{"type":"connection_request","partner_name":"…","payload":{…}}}
+{"type":"final","text":"…","steps":3}
+```
+
+The stream ends with a `final` or `error` event.
+
+The agent cannot send anything itself. A `proposal` is approved in the browser, which calls `POST /api/v1/connections` or `POST /api/v1/connections/[id]/messages` with the student's edits.
+
+Errors:
+
+- `401`.
+- `422 INVALID_JSON` or `INVALID_MESSAGE`.
+- `429 RATE_LIMITED` at 6 requests per minute.
+- `503 AI_UNAVAILABLE` when there is no `GEMINI_API_KEY`.
+
+---
+
 ## Environment variables
 
 | Variable                                 | Where used       | Notes                                                          |
@@ -314,7 +374,7 @@ Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, 
 | `NEXT_PUBLIC_SUPABASE_URL`               | Browser + server | Project URL from Supabase dashboard                            |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`   | Browser + server | Anon/public key — safe to expose                               |
 | `SUPABASE_SERVICE_ROLE_KEY`              | Server only      | Never sent to the browser; only used by the dev register route |
-| `GEMINI_API_KEY` / `GEMINI_MODEL`        | Server only      | Optional — AI topic tags, Smart Connect, goal-from-sentence    |
+| `GEMINI_API_KEY` / `GEMINI_MODEL`        | Server only      | Optional — AI tags, Smart Connect, Study Buddy, session notes  |
 | `LIVEKIT_URL`                            | Server only      | `wss://<project>.livekit.cloud`; returned with each call token |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Server only      | Sign meeting tokens; without them calls return 503             |
 

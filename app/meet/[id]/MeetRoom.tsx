@@ -98,7 +98,8 @@ export default function MeetRoom({
           }}
           onDisconnected={(reason) => {
             if (reason === DisconnectReason.CLIENT_INITIATED || reason === undefined)
-              router.push(backHref);
+              // Offer AI notes right after the call ends.
+              router.push(`${backHref}&notes=1`);
             else
               setPhase({
                 kind: "error",
