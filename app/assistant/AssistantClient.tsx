@@ -307,7 +307,7 @@ export default function AssistantClient({
 
   return (
     <PageLayout user={user}>
-      <div className="flex min-h-screen flex-col px-8 pt-10">
+      <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col px-4 pt-6 sm:px-6 sm:pt-8 lg:min-h-screen lg:px-8 lg:pt-10">
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
           {/* ── Header ── */}
           <header className="flex items-start justify-between gap-4">
@@ -324,7 +324,7 @@ export default function AssistantClient({
                 <span style={{ color: "var(--text-sub)" }}>Study Buddy</span>
               </nav>
               <h1
-                className="mt-3 flex items-center gap-2.5 text-3xl font-bold tracking-tight"
+                className="mt-3 flex items-center gap-2.5 text-2xl font-bold tracking-tight sm:text-3xl"
                 style={{ color: "var(--text-heading)" }}
               >
                 Study Buddy
@@ -496,7 +496,7 @@ export default function AssistantClient({
                 }}
                 rows={1}
                 maxLength={1000}
-                placeholder="Ask Study Buddy to find a partner, plan a session, or check your requests…"
+                placeholder="Ask Study Buddy anything…"
                 aria-label="Message Study Buddy"
                 disabled={!aiConfigured}
                 className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-3 py-2 text-sm outline-none"

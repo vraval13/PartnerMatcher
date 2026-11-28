@@ -224,14 +224,22 @@ export default function MessagesClient({
     );
   }, [conversations, filter]);
 
+  // On phones the thread only shows once a conversation was picked (or linked).
+  const showThread = selectedId !== null;
+  const backToList = () => {
+    setSelectedId(null);
+    router.replace("/messages", { scroll: false });
+  };
+
   const active = conversations?.find((c) => c.connection_id === activeId) ?? null;
 
   return (
     <PageLayout user={user}>
-      <div className="flex h-screen">
+      {/* Phones show the list or the open thread; large screens show both. */}
+      <div className="flex h-[calc(100dvh-3.5rem)] lg:h-screen">
         {/* ── Conversation list ── */}
         <section
-          className="flex w-80 shrink-0 flex-col border-r"
+          className={`${showThread ? "hidden" : "flex"} w-full shrink-0 flex-col border-r lg:flex lg:w-80`}
           style={{ borderColor: "var(--border-card)", backgroundColor: "var(--bg-card)" }}
           aria-label="Conversations"
         >
@@ -368,7 +376,10 @@ export default function MessagesClient({
         </section>
 
         {/* ── Thread ── */}
-        <section className="relative flex min-w-0 flex-1 flex-col" aria-label="Conversation">
+        <section
+          className={`${showThread ? "flex" : "hidden"} relative min-w-0 flex-1 flex-col lg:flex`}
+          aria-label="Conversation"
+        >
           {activeId ? (
             <Thread
               key={activeId}
@@ -376,6 +387,7 @@ export default function MessagesClient({
               me={user.id}
               fallbackName={active?.partner_name ?? null}
               openNotes={initialNotesOpen && activeId === initialConversationId}
+              onBack={backToList}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
@@ -408,11 +420,13 @@ function Thread({
   me,
   fallbackName,
   openNotes = false,
+  onBack,
 }: {
   connectionId: string;
   me: string;
   fallbackName: string | null;
   openNotes?: boolean;
+  onBack?: () => void;
 }) {
   const router = useRouter();
   const [notesOpen, setNotesOpen] = useState(openNotes);
@@ -620,9 +634,32 @@ function Thread({
     <>
       {/* Header */}
       <header
-        className="flex items-center gap-3 border-b px-6 py-4"
+        className="flex items-center gap-2 border-b px-3 py-3 sm:gap-3 sm:px-6 sm:py-4"
         style={{ borderColor: "var(--border-card)", backgroundColor: "var(--bg-card)" }}
       >
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to conversations"
+            className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl lg:hidden"
+            style={{ color: "var(--text-sub)" }}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m15 18-6-6 6-6" />
+            </svg>
+          </button>
+        )}
         <Avatar name={partnerName} size={40} />
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold" style={{ color: "var(--text-heading)" }}>
@@ -640,7 +677,8 @@ function Thread({
           type="button"
           onClick={() => setNotesOpen((o) => !o)}
           aria-expanded={notesOpen}
-          className="flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition hover:opacity-80"
+          aria-label="AI session notes"
+          className="flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-2 text-sm font-semibold transition hover:opacity-80 sm:px-4"
           style={{
             backgroundColor: "var(--bg-card)",
             borderColor: "var(--border-card)",
@@ -648,17 +686,18 @@ function Thread({
           }}
           title="AI session notes"
         >
-          ✨ Notes
+          ✨<span className="hidden sm:inline">Notes</span>
         </button>
         <button
           onClick={startCall}
           disabled={!canMessage}
-          className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
+          aria-label="Video call"
+          className="flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
           style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
           title={canMessage ? "Start a video meeting" : "Meetings need an accepted request"}
         >
           <VideoIcon />
-          Video call
+          <span className="hidden sm:inline">Video call</span>
         </button>
       </header>
 
@@ -675,7 +714,7 @@ function Thread({
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="flex-1 overflow-y-auto px-6 py-4"
+        className="flex-1 overflow-y-auto px-3 py-4 sm:px-6"
         style={{ backgroundColor: "var(--bg-page)" }}
         aria-live="polite"
       >
@@ -755,7 +794,7 @@ function Thread({
                   <div
                     className={`flex ${mine ? "justify-end" : "justify-start"} ${grouped ? "" : "mt-3"}`}
                   >
-                    <div className="max-w-[70%]">
+                    <div className="max-w-[85%] sm:max-w-[70%]">
                       <div
                         className="whitespace-pre-wrap break-words rounded-2xl px-4 py-2 text-sm leading-relaxed"
                         style={
@@ -810,7 +849,7 @@ function Thread({
 
       {/* Composer */}
       <footer
-        className="border-t px-6 py-4"
+        className="border-t px-3 py-3 sm:px-6 sm:py-4"
         style={{ borderColor: "var(--border-card)", backgroundColor: "var(--bg-card)" }}
       >
         {info && !canMessage ? (

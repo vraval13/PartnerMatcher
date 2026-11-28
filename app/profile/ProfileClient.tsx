@@ -169,7 +169,7 @@ export function ProfileClient({
     >
       <Sidebar user={user} onSignOut={handleSignOut} />
 
-      <main className="ml-64 min-h-screen px-8 py-12">
+      <main className="min-h-screen px-4 py-6 sm:px-6 sm:py-8 lg:ml-64 lg:px-8 lg:py-12">
         <div className="mx-auto max-w-6xl">
           {/* Page heading */}
           <div className="mb-8 flex items-start justify-between gap-4">
@@ -182,7 +182,7 @@ export function ProfileClient({
               </p>
 
               <h1
-                className="text-3xl font-bold tracking-tight sm:text-4xl"
+                className="text-2xl font-bold tracking-tight sm:text-4xl"
                 style={{ color: "var(--text-heading)" }}
               >
                 Student Profile
@@ -240,7 +240,7 @@ export function ProfileClient({
             </button>
           </div>
 
-          <div className="grid items-start gap-6 lg:grid-cols-[280px_1fr]">
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[280px_1fr]">
             {/* Sidebar */}
             <aside className="space-y-5">
               <section
@@ -366,7 +366,7 @@ export function ProfileClient({
             <form onSubmit={saveProfile} className="space-y-6">
               {/* Personal information */}
               <section
-                className="rounded-2xl border p-6 sm:p-8"
+                className="rounded-2xl border p-5 sm:p-8"
                 style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
               >
                 <div className="mb-6">
@@ -424,7 +424,7 @@ export function ProfileClient({
 
               {/* Education */}
               <section
-                className="rounded-2xl border p-6 sm:p-8"
+                className="rounded-2xl border p-5 sm:p-8"
                 style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
               >
                 <div className="mb-6">
@@ -503,7 +503,7 @@ export function ProfileClient({
 
               {/* Preferences */}
               <section
-                className="rounded-2xl border p-6 sm:p-8"
+                className="rounded-2xl border p-5 sm:p-8"
                 style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
               >
                 <div className="mb-6">
@@ -560,7 +560,7 @@ export function ProfileClient({
 
               {/* Courses */}
               <section
-                className="rounded-2xl border p-6 sm:p-8"
+                className="rounded-2xl border p-5 sm:p-8"
                 style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
               >
                 <div className="mb-6">

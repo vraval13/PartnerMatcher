@@ -397,7 +397,7 @@ function Toolbar({
   return (
     <div className="mb-6 space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[200px] flex-1">
+        <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[200px] sm:flex-1">
           <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 opacity-50">
             <Icon d={icons.search} size={15} />
           </span>
@@ -1005,7 +1005,7 @@ export default function RequestsClient({ user }: { user: User }) {
     >
       <Sidebar user={user} onSignOut={handleSignOut} />
 
-      <main className="ml-64 min-h-screen px-8 py-10">
+      <main className="min-h-screen px-4 py-6 sm:px-6 sm:py-8 lg:ml-64 lg:px-8 lg:py-10">
         <div className="mx-auto max-w-4xl">
           {/* ------------------------------ Header ------------------------------ */}
           <header className="flex items-start justify-between gap-4">
@@ -1022,7 +1022,7 @@ export default function RequestsClient({ user }: { user: User }) {
                 <span style={{ color: "var(--text-sub)" }}>Connection requests</span>
               </nav>
               <h1
-                className="mt-3 text-3xl font-bold tracking-tight"
+                className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl"
                 style={{ color: "var(--text-heading)" }}
               >
                 Connection requests

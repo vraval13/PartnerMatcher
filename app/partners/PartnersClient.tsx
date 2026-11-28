@@ -1623,7 +1623,7 @@ export default function PartnersClient({ user }: { user: User }) {
     >
       <Sidebar user={user} onSignOut={handleSignOut} />
 
-      <main className="ml-64 min-h-screen px-8 py-10">
+      <main className="min-h-screen px-4 py-6 sm:px-6 sm:py-8 lg:ml-64 lg:px-8 lg:py-10">
         <div className="mx-auto max-w-6xl">
           {/* ----------------------------- Page header ---------------------------- */}
           <header className="flex items-start justify-between gap-4">
@@ -1640,7 +1640,7 @@ export default function PartnersClient({ user }: { user: User }) {
                 <span style={{ color: "var(--text-sub)" }}>Partner matching</span>
               </nav>
               <h1
-                className="mt-3 text-3xl font-bold tracking-tight"
+                className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl"
                 style={{ color: "var(--text-heading)" }}
               >
                 Find a study partner
@@ -1671,9 +1671,12 @@ export default function PartnersClient({ user }: { user: User }) {
           </header>
 
           {/* ------------------------------ Stats strip --------------------------- */}
-          <section aria-label="Overview" className="mt-7 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <section
+            aria-label="Overview"
+            className="mt-6 grid grid-cols-2 gap-3 sm:mt-7 sm:gap-4 lg:grid-cols-4"
+          >
             {stats.map((s) => (
-              <Card key={s.label} className="px-5 py-4">
+              <Card key={s.label} className="min-w-0 px-4 py-3 sm:px-5 sm:py-4">
                 <p
                   className="text-xs font-medium uppercase tracking-wider"
                   style={{ color: "var(--text-muted)" }}
@@ -1735,9 +1738,9 @@ export default function PartnersClient({ user }: { user: User }) {
           <Banner notice={notice} onDismiss={() => setNotice(null)} />
 
           {/* ------------------------------- Workspace ---------------------------- */}
-          <div className="mt-7 grid items-start gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div className="mt-6 grid grid-cols-1 items-start gap-5 sm:mt-7 sm:gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             {/* ----------------------------- Goal form ---------------------------- */}
-            <Card className="p-6 lg:sticky lg:top-6">
+            <Card className="p-4 sm:p-6 lg:sticky lg:top-6">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold" style={{ color: "var(--text-heading)" }}>
                   New matching goal
@@ -2163,7 +2166,7 @@ export default function PartnersClient({ user }: { user: User }) {
 
             {/* --------------------------- Goals & matches ------------------------ */}
             <section aria-label="Goals and matches" className="space-y-5">
-              <Card className="p-6">
+              <Card className="p-4 sm:p-6">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-semibold" style={{ color: "var(--text-heading)" }}>
                     Your goals &amp; matches
@@ -2676,7 +2679,7 @@ export default function PartnersClient({ user }: { user: User }) {
             }}
           >
             <div
-              className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border p-6 shadow-2xl"
+              className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border p-5 shadow-2xl sm:p-6"
               style={{
                 backgroundColor: "var(--bg-card)",
                 borderColor: "var(--border-card)",

@@ -27,7 +27,7 @@ export function PageLayout({ children, user }: { children: React.ReactNode; user
       <Sidebar user={user} onSignOut={handleSignOut} />
 
       {/* Main Content */}
-      <main className="ml-64 min-h-screen">{children}</main>
+      <main className="min-h-[calc(100dvh-3.5rem)] lg:ml-64 lg:min-h-screen">{children}</main>
     </div>
   );
 }
