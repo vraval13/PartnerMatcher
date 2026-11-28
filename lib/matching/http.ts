@@ -100,7 +100,7 @@ export async function saveGoal(
     );
     // Course-topic goals carry concept tags. Tags the student reviewed in the
     // form are re-sanitized here (never trusted as-is); otherwise they are
-    // generated server-side by Claude, falling back to keyword tags.
+    // generated server-side by Gemini, falling back to keyword tags.
     let topic_tags: string[] = [];
     let tag_source: TagSource | "reviewed" | null = null;
     if (input.mode === "course" && input.topic) {

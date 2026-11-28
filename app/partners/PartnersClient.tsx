@@ -12,6 +12,7 @@ import type {
 import { Sidebar } from "@/app/dashboard/Sidebar";
 import { createClient } from "@/lib/supabase/client";
 import { useTheme } from "@/app/components/ThemeProvider";
+import { DRAFT_FIELD_LABELS, mergeDraft, type GoalDraft } from "@/lib/ai/goal-draft";
 
 /* -------------------------------------------------------------------------- */
 /*  Types & constants                                                          */
@@ -20,6 +21,15 @@ import { useTheme } from "@/app/components/ThemeProvider";
 type Match = ReturnType<typeof rankCandidates>[number];
 type ExamDatesValue = Pick<GoalInput, "exam_date" | "prep_start" | "prep_end">;
 type Notice = { kind: "error" | "success"; text: string } | null;
+type SessionWindow = { start: string; end: string };
+type DraftInfo = { source: "ai" | "template"; windows: SessionWindow[] };
+type AssistResult = { filled: (keyof GoalDraft)[]; issues: MatchingFieldError[] };
+
+const goalExamples = [
+  "Partner for CS-GY 6083 HW3 at NYU, due Friday, free weekday evenings EST",
+  "Prepping for my Calculus II final on Dec 15, free weekends 10am–1pm",
+  "Practice Spanish conversation online, Tuesday and Thursday nights",
+];
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -92,6 +102,23 @@ function parseSessionTime(value: string) {
   // Reject rolled-over dates and local times that do not exist during a DST change.
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 16) === isoLocal ? date : null;
+}
+
+/** ISO instant → "YYYY-MM-DD HH:MM" in the browser's time zone (the modal's input format). */
+function toSessionInput(iso: string) {
+  const date = new Date(iso);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16).replace("T", " ");
+}
+
+function windowLabel(window: SessionWindow) {
+  const start = new Date(window.start);
+  const end = new Date(window.end);
+  const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return {
+    day: start.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }),
+    time: `${time(start)} – ${time(end)}`,
+  };
 }
 
 class ApiError extends Error {
@@ -237,6 +264,18 @@ const icons = {
       <circle cx="7.5" cy="7.5" r="1.5" />
     </>
   ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 11h18" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9v4M12 17h.01" />
+    </>
+  ),
   refresh: (
     <>
       <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
@@ -275,7 +314,7 @@ function TopicTagsPanel({
   const hasTags = tags.length > 0;
   const sourceBadge =
     source === "ai"
-      ? { label: "Suggested by Claude", tone: "brand" as const }
+      ? { label: "Suggested by Gemini", tone: "brand" as const }
       : source === "keyword"
         ? { label: "Keyword fallback", tone: "neutral" as const }
         : source === "custom"
@@ -423,6 +462,317 @@ function TopicTagsPanel({
             ? "Optional — if you skip this, tags are generated automatically when you save."
             : "Enter a course topic to get tag suggestions."}
       </p>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  AI assistants: one-sentence goal & Smart Connect                          */
+/* -------------------------------------------------------------------------- */
+
+const aiCardStyle: React.CSSProperties = {
+  borderColor: "var(--brand-soft-border)",
+  background: "linear-gradient(135deg, var(--brand-soft-bg) 0%, transparent 70%), var(--bg-card)",
+};
+
+function AiHeader({ title, badge, body }: { title: string; badge?: ReactNode; body: string }) {
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <span
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+        style={{ backgroundColor: "var(--brand-soft-bg)", color: "var(--brand-strong)" }}
+      >
+        <Icon d={icons.sparkle} size={16} />
+      </span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+            {title}
+          </p>
+          {badge}
+        </div>
+        <p className="mt-0.5 text-xs leading-5" style={{ color: "var(--text-muted)" }}>
+          {body}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function GoalAssistant({
+  text,
+  onText,
+  busy,
+  error,
+  result,
+  onSubmit,
+  onDismiss,
+}: {
+  text: string;
+  onText: (value: string) => void;
+  busy: boolean;
+  error: string;
+  result: AssistResult | null;
+  onSubmit: () => void;
+  onDismiss: () => void;
+}) {
+  const ready = text.trim().length >= 8 && !busy;
+  return (
+    <div className="rounded-xl border p-4" style={aiCardStyle} aria-live="polite">
+      <AiHeader
+        title="Describe your goal"
+        badge={<Chip tone="brand">AI assist</Chip>}
+        body="Type one sentence and Gemini fills in the form below. You review everything before saving."
+      />
+
+      <textarea
+        className={`${inputClass} mt-3 resize-none`}
+        rows={2}
+        maxLength={500}
+        value={text}
+        disabled={busy}
+        onChange={(e) => onText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+        placeholder="e.g. I need a partner for CS-GY 6083 HW3, due Friday, free weekday evenings EST"
+        aria-label="Describe your study goal in one sentence"
+      />
+
+      {!text && !result && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+            Try:
+          </span>
+          {goalExamples.map((example) => (
+            <button
+              key={example}
+              type="button"
+              onClick={() => onText(example)}
+              className="max-w-full truncate rounded-full border px-2.5 py-1 text-[11px] transition hover:opacity-80"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-card)",
+                color: "var(--text-sub)",
+              }}
+            >
+              {example}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+          {text.length}/500 · Only this sentence is sent to Gemini.
+        </span>
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={!ready}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+        >
+          {busy ? <Spinner /> : <Icon d={icons.sparkle} size={13} />}
+          {busy ? "Reading your goal…" : "Fill the form"}
+        </button>
+      </div>
+
+      {busy && (
+        <div className="mt-3 space-y-2" aria-hidden="true">
+          {["w-3/4", "w-1/2"].map((w) => (
+            <div
+              key={w}
+              className={`h-3 ${w} animate-pulse rounded`}
+              style={{ backgroundColor: "var(--bg-row)" }}
+            />
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 text-xs" style={{ color: "#dc2626" }} role="alert">
+          {error}
+        </p>
+      )}
+
+      {result && (
+        <div
+          className="mt-3 rounded-lg border p-3"
+          style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p
+              className="flex items-center gap-1.5 text-xs font-semibold"
+              style={{ color: "#16a34a" }}
+            >
+              <Icon d={icons.check} size={13} />
+              Filled {result.filled.length} {result.filled.length === 1 ? "field" : "fields"} from
+              your description
+            </p>
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="opacity-50 transition hover:opacity-100"
+              aria-label="Dismiss summary"
+            >
+              <Icon d={icons.close} size={12} />
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {result.filled.map((field) => (
+              <Chip key={field} tone="brand">
+                {DRAFT_FIELD_LABELS[field]}
+              </Chip>
+            ))}
+          </div>
+          {result.issues.length > 0 ? (
+            <div
+              className="mt-3 rounded-lg border p-2.5"
+              style={{
+                backgroundColor: "rgba(217,119,6,0.08)",
+                borderColor: "rgba(217,119,6,0.3)",
+              }}
+            >
+              <p
+                className="flex items-center gap-1.5 text-xs font-semibold"
+                style={{ color: "#d97706" }}
+              >
+                <Icon d={icons.alert} size={13} />
+                Still needed before saving
+              </p>
+              <ul className="mt-1.5 space-y-1 pl-5 text-xs" style={{ color: "var(--text-sub)" }}>
+                {result.issues.map((issue) => (
+                  <li key={`${issue.field}-${issue.message}`} className="list-disc">
+                    {issue.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="mt-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+              Passed the same checks as Save. Review the details, then save your goal.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SmartConnectPanel({
+  busy,
+  error,
+  info,
+  activeStart,
+  onDraft,
+  onPick,
+}: {
+  busy: boolean;
+  error: string;
+  info: DraftInfo | null;
+  activeStart: string;
+  onDraft: () => void;
+  onPick: (window: SessionWindow) => void;
+}) {
+  return (
+    <div className="mt-5 rounded-xl border p-4" style={aiCardStyle} aria-live="polite">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <AiHeader
+          title="Smart Connect"
+          badge={
+            info && (
+              <Chip tone={info.source === "ai" ? "brand" : "neutral"}>
+                {info.source === "ai" ? "Drafted by Gemini" : "Quick template"}
+              </Chip>
+            )
+          }
+          body="Draft a topic, a time you are both free, and a short note. Edit anything before sending."
+        />
+        <button
+          type="button"
+          onClick={onDraft}
+          disabled={busy}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--brand-soft-border)",
+            color: "var(--brand-strong)",
+          }}
+        >
+          {busy ? <Spinner /> : <Icon d={info ? icons.refresh : icons.sparkle} size={13} />}
+          {busy ? "Drafting…" : info ? "Redraft" : "Draft for me"}
+        </button>
+      </div>
+
+      {busy && !info && (
+        <div className="mt-4 flex flex-wrap gap-2" aria-hidden="true">
+          {[110, 96, 120].map((w) => (
+            <span
+              key={w}
+              className="h-9 animate-pulse rounded-lg"
+              style={{ width: w, backgroundColor: "var(--bg-row)" }}
+            />
+          ))}
+        </div>
+      )}
+
+      {info && (
+        <div className="mt-4">
+          <p
+            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <Icon d={icons.calendar} size={12} />
+            Times you are both free
+          </p>
+          {info.windows.length ? (
+            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Shared free times">
+              {info.windows.map((w) => {
+                const label = windowLabel(w);
+                const active = activeStart === toSessionInput(w.start);
+                return (
+                  <button
+                    key={w.start}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onPick(w)}
+                    className="rounded-lg border px-2.5 py-1.5 text-left transition hover:opacity-90"
+                    style={{
+                      backgroundColor: active ? "var(--brand)" : "var(--bg-card)",
+                      borderColor: active ? "var(--brand)" : "var(--border-card)",
+                      color: active ? "var(--brand-fg)" : "var(--text-sub)",
+                    }}
+                  >
+                    <span className="block text-[11px] font-semibold">{label.day}</span>
+                    <span className="block text-[11px] opacity-80">{label.time}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+              No upcoming shared window of 30+ minutes. Enter a time below.
+            </p>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 text-xs" style={{ color: "#dc2626" }} role="alert">
+          {error}
+        </p>
+      )}
+
+      {info && (
+        <p className="mt-3 text-[11px] leading-4" style={{ color: "var(--text-muted)" }}>
+          Nothing is sent until you select Send request. The request still goes through the usual
+          eligibility and duplicate checks.
+        </p>
+      )}
     </div>
   );
 }
@@ -809,6 +1159,15 @@ export default function PartnersClient({ user }: { user: User }) {
   >({});
   const [cancelBusy, setCancelBusy] = useState<string | null>(null);
 
+  // AI assists
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState("");
+  const [draftInfo, setDraftInfo] = useState<DraftInfo | null>(null);
+  const [assistText, setAssistText] = useState("");
+  const [assistBusy, setAssistBusy] = useState(false);
+  const [assistError, setAssistError] = useState("");
+  const [assistResult, setAssistResult] = useState<AssistResult | null>(null);
+
   // Favorites
   const [favoriteGoalIds, setFavoriteGoalIds] = useState<string[]>([]);
   const [favoriteBusy, setFavoriteBusy] = useState<string | null>(null);
@@ -1093,7 +1452,80 @@ export default function PartnersClient({ user }: { user: User }) {
     });
     setConnectError("");
     setConnectFieldErrors([]);
+    setDraftInfo(null);
+    setDraftError("");
     setConnectTarget(m);
+  }
+
+  /** Smart Connect: ask the server for a draft and pre-fill the (still editable) modal. */
+  async function draftRequest() {
+    if (!connectTarget || !selected) return;
+    setDraftBusy(true);
+    setDraftError("");
+    try {
+      const data = await api("/api/v1/ai/draft-request", {
+        method: "POST",
+        body: JSON.stringify({
+          goal_id: selected,
+          candidate_goal_id: connectTarget.candidate_goal_id,
+        }),
+      });
+      setConnectForm({
+        session_topic: data.session_topic ?? "",
+        proposed_start: data.proposed_start ? toSessionInput(data.proposed_start) : "",
+        proposed_end: data.proposed_end ? toSessionInput(data.proposed_end) : "",
+        message: data.message ?? "",
+      });
+      setConnectFieldErrors([]);
+      setDraftInfo({ source: data.source, windows: data.windows ?? [] });
+    } catch (e) {
+      setDraftError(e instanceof Error ? e.message : "Unable to draft a request right now.");
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  /** Pick a shared window: keep the current session length (default 60 min), clamped to the window. */
+  function pickWindow(w: SessionWindow) {
+    const start = parseSessionTime(connectForm.proposed_start);
+    const end = parseSessionTime(connectForm.proposed_end);
+    const minutes = start && end && end > start ? (end.getTime() - start.getTime()) / 60000 : 60;
+    const windowStart = new Date(w.start).getTime();
+    const finish = Math.min(windowStart + minutes * 60000, new Date(w.end).getTime());
+    setConnectForm((f) => ({
+      ...f,
+      proposed_start: toSessionInput(w.start),
+      proposed_end: toSessionInput(new Date(finish).toISOString()),
+    }));
+    setConnectFieldErrors([]);
+  }
+
+  /** One-sentence goal: Gemini extracts fields; the form fills in and is saved through normal validation. */
+  async function fillFromText() {
+    const text = assistText.trim();
+    if (text.length < 8) return;
+    setAssistBusy(true);
+    setAssistError("");
+    setAssistResult(null);
+    try {
+      const data = await api("/api/v1/ai/parse-goal", {
+        method: "POST",
+        body: JSON.stringify({
+          text,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          current: form,
+        }),
+      });
+      setForm((f) => mergeDraft(data.draft as GoalDraft, f));
+      setTagSource(null);
+      setTagError("");
+      setFieldErrors(data.issues ?? []);
+      setAssistResult({ filled: data.filled ?? [], issues: data.issues ?? [] });
+    } catch (e) {
+      setAssistError(e instanceof Error ? e.message : "Unable to read that goal right now.");
+    } finally {
+      setAssistBusy(false);
+    }
   }
 
   async function sendRequest(e: FormEvent) {
@@ -1311,6 +1743,21 @@ export default function PartnersClient({ user }: { user: User }) {
                   New matching goal
                 </h2>
                 <Chip tone="brand">Step 1</Chip>
+              </div>
+
+              <div className="mt-5">
+                <GoalAssistant
+                  text={assistText}
+                  onText={(value) => {
+                    setAssistText(value);
+                    setAssistError("");
+                  }}
+                  busy={assistBusy}
+                  error={assistError}
+                  result={assistResult}
+                  onSubmit={fillFromText}
+                  onDismiss={() => setAssistResult(null)}
+                />
               </div>
 
               <form onSubmit={save} className="mt-5 space-y-6">
@@ -2277,6 +2724,15 @@ export default function PartnersClient({ user }: { user: User }) {
                   {connectError}
                 </p>
               )}
+
+              <SmartConnectPanel
+                busy={draftBusy}
+                error={draftError}
+                info={draftInfo}
+                activeStart={connectForm.proposed_start}
+                onDraft={draftRequest}
+                onPick={pickWindow}
+              />
 
               <form onSubmit={sendRequest} className="mt-5 space-y-4">
                 <label className={labelClass}>

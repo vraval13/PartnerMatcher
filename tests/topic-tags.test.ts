@@ -1,7 +1,7 @@
 /**
  * AI topic tags
  *
- * AC1: a course-topic goal is saved with normalized concept tags — from Claude
+ * AC1: a course-topic goal is saved with normalized concept tags — from Gemini
  *      when available, otherwise deterministic keyword tags. Saving never fails
  *      because the AI is unavailable, slow, refuses, or returns junk.
  * AC2: students in the same course whose topics are worded differently but
@@ -23,7 +23,7 @@ import {
   sanitizeTags,
   topicSimilarity,
 } from "../lib/matching/topic-tags";
-import { createClaudeTagger, generateTopicTags } from "../lib/matching/topic-tagger";
+import { createGeminiTagger, generateTopicTags } from "../lib/matching/topic-tagger";
 import { rankCandidates, topicMatch, type Goal } from "../lib/matching/engine";
 import { findMatches, saveGoal, suggestTopicTags } from "../lib/matching/http";
 import { isEligibleCandidate } from "../lib/connections/http";
@@ -153,7 +153,7 @@ test("rate limiter allows N calls per window per key", () => {
 
 // ── AC1: generation with fallback ────────────────────────────────────────────
 
-test("AC1: Claude tags are sanitized and labelled as AI", async () => {
+test("AC1: Gemini tags are sanitized and labelled as AI", async () => {
   const result = await generateTopicTags("Graph algorithms", "CS1", async () => [
     "Graph Traversal",
     "BFS",
@@ -186,9 +186,9 @@ test("AC1: tagger error, malformed output, or empty output falls back to keyword
   assert.deepEqual(await generateTopicTags("Graph algorithms", null, null), keyword);
 });
 
-test("AC1: no ANTHROPIC_API_KEY means no Claude tagger (keyword fallback only)", () => {
-  assert.equal(createClaudeTagger(""), null);
-  assert.equal(createClaudeTagger(undefined), null);
+test("AC1: no GEMINI_API_KEY means no Gemini tagger (keyword fallback only)", () => {
+  assert.equal(createGeminiTagger(""), null);
+  assert.equal(createGeminiTagger(undefined), null);
 });
 
 test("AC1: saving a course goal generates tags and sends them in the RPC payload", async () => {
@@ -213,7 +213,7 @@ test("AC1: saving a course goal generates tags and sends them in the RPC payload
   assert.deepEqual(payload!.topic_tags, ["graph-traversal", "bfs", "dfs"]);
 });
 
-test("AC1: saving still succeeds with keyword tags when Claude fails", async () => {
+test("AC1: saving still succeeds with keyword tags when Gemini fails", async () => {
   const client = db(() => goalId);
   const res = await saveGoal(client, post(coursePayload), now, async () => {
     throw new Error("API down");

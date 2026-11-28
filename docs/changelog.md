@@ -5,6 +5,27 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.10.0] — 2026-11-28 (Smart Connect & Goal from One Sentence)
+
+### Added
+
+- **Smart Connect** — "Draft for me" on the Send request modal. Gemini proposes a session topic, picks one of the real shared free windows (by index, so it can never invent a time), a duration, and a short message; the student edits everything before sending, and `POST /api/v1/connections` still runs every US-08 / US-09 check
+  - `POST /api/v1/ai/draft-request` (`lib/ai/draft-request.ts`) — 401 / 422 / 429 / 404 (`CANDIDATE_NOT_IN_RESULTS` when no longer a match); windows come from the engine's availability overlap, rounded to the quarter hour, ≥30 min, never in the past
+  - Falls back to a deterministic template when `GEMINI_API_KEY` is unset or the AI fails; the greeting with the partner's name is added server-side, so no names reach Gemini
+  - UI: Smart Connect panel with source badge, clickable "Times you are both free" chips (keeps session length, clamped to the window)
+- **Goal from one sentence** — "Describe your goal" box above the goal form. Gemini extracts category, course code, assignment, due/exam dates, timezone and weekly availability, and the form fills in for review
+  - `POST /api/v1/ai/parse-goal` (`lib/ai/goal-parser.ts`) — AI output is normalized as untrusted input, merged with `mergeDraft` (`lib/ai/goal-draft.ts`, shared with the client), and checked with the unchanged `validateGoal` / `information.ts` validators; returns `filled` fields and the `issues` still blocking save
+  - 503 `AI_UNAVAILABLE` without a key (the form stays fully manual); 422 `INVALID_TEXT` / `NOT_A_GOAL`; 429 rate limit. Only the sentence, today's date and the browser timezone are sent to Gemini
+- `lib/ai/gemini.ts` — shared server-only structured-output helper (used by topic tags, Smart Connect, goal parsing)
+- **`tests/ai-assist.test.ts`** — 18 tests — total **268 tests**
+
+### Changed
+
+- **AI provider switched from Claude to Gemini** for all AI features (topic tags included) — `@google/genai` replaces `@anthropic-ai/sdk`; `GEMINI_API_KEY` (and optional `GEMINI_MODEL`, default `gemini-3.8-flash`) replace `ANTHROPIC_API_KEY`. Calls use `responseJsonSchema` structured output, low thinking level, 8 s timeout (15 s for goal parsing), and are treated as failures when blocked, truncated, or stopped early
+- `lib/matching/topic-tagger.ts` uses the shared `lib/ai/gemini.ts` helper; `createClaudeTagger` → `createGeminiTagger`
+
+---
+
 ## [0.9.0] — 2026-11-26 (AI Topic Tags)
 
 ### Added

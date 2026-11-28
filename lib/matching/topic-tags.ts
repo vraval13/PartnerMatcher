@@ -6,7 +6,7 @@
  * "graph-traversal"]). Matching then accepts an exact topic OR shared tags, so
  * students who describe the same material differently can still find each other.
  *
- * This module holds the pure helpers (safe for client bundles). The Claude
+ * This module holds the pure helpers (safe for client bundles). The Gemini
  * call lives in ./topic-tagger.ts, which is server-only.
  */
 export const MAX_TAGS = 8;

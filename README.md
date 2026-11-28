@@ -30,7 +30,7 @@ Configure the team's Supabase URL and publishable key in `.env.local`, then open
 >
 > - Never commit `.env.local` or any `.env*` file
 > - Never place `SUPABASE_SERVICE_ROLE_KEY` in a `NEXT_PUBLIC_` variable
-> - `ANTHROPIC_API_KEY` (optional, enables AI topic tags) is server-only — never place it in a `NEXT_PUBLIC_` variable
+> - `GEMINI_API_KEY` (optional, enables AI topic tags, Smart Connect drafts, and goal-from-sentence) is server-only — never place it in a `NEXT_PUBLIC_` variable
 > - OAuth providers and email confirmation are configured in Supabase Authentication, not by a frontend flag
 > - `docs/sql/` is gitignored — it contains the full schema with sensitive structure
 
@@ -74,6 +74,7 @@ PartnerMatcher/
 │   ├── auth/callback/              # OAuth code exchange handler
 │   ├── api/auth/register/          # Dev-only admin register route (404 in prod)
 │   ├── api/v1/
+│   │   ├── ai/                     # Smart Connect draft-request + parse-goal
 │   │   ├── connections/            # US-08/09/10/11/12/13: send, list, cancel, respond, prevent duplicates
 │   │   ├── favorites/              # US-17: add/remove favorite partners
 │   │   ├── matches/                # US-04/05/07: ranked partner search
@@ -88,12 +89,13 @@ PartnerMatcher/
 │   │   └── admin.ts                # Service-role client (dev only, never browser)
 │   ├── auth/
 │   │   └── errors.ts               # classifySignInError() — maps Supabase errors to user copy
+│   ├── ai/                         # Server-only Gemini helper, request drafter, goal parser (+ client-safe goal-draft.ts)
 │   ├── matching/                   # Matching engine (US-01/04/05/07/16)
 │   │   ├── engine.ts               # rankCandidates(), scoring, urgency multiplier
 │   │   ├── http.ts                 # POST /api/v1/matches handler
 │   │   ├── information.ts          # Goal validation, field schemas
 │   │   ├── topic-tags.ts           # AI topic tags: sanitize, keyword fallback, similarity (client-safe)
-│   │   ├── topic-tagger.ts         # Server-only Claude tagger with keyword fallback
+│   │   ├── topic-tagger.ts         # Server-only Gemini tagger with keyword fallback
 │   │   └── status.ts               # Pause/resume matching status
 │   ├── connections/
 │   │   └── http.ts                 # US-08/09/10/11/12/13: eligibility check, duplicate prevention, request handler
@@ -120,7 +122,8 @@ PartnerMatcher/
 │   ├── connections-sent.test.ts    # US-10: view sent connection requests
 │   ├── connections-cancel.test.ts  # US-12: cancel sent connection request
 │   ├── connections-respond.test.ts # US-13: accept/decline received request
-│   └── topic-tags.test.ts          # AI topic tags: generation, fallback, related-topic matching
+│   ├── topic-tags.test.ts          # AI topic tags: generation, fallback, related-topic matching
+│   └── ai-assist.test.ts           # Smart Connect drafts + goal from one sentence
 ├── .github/workflows/
 │   ├── ci.yaml                     # Format → lint → build → typecheck on every push/PR
 │   └── merge-check.yaml            # Same checks after merging main (PR gate)
@@ -230,7 +233,7 @@ Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. Th
 | `tests/connections-sent.test.ts`        | US-10        | GET /api/v1/connections/sent: each request includes recipient, topic, proposed time, date, and status; results scoped to the signed-in sender only (isolation verified across two different users); results ordered newest-first; every status shown, not just pending; empty list returns `[]` not an error; DB error returns 503        | 10    |
 | `tests/connections-cancel.test.ts`      | US-12        | PATCH /api/v1/connections/[id]: cancel own sent request; 401 unauthenticated; 404 not found; 403 cancel another user's request; 409 already-terminal status                                                                                                                                                                               | 21    |
 | `tests/connections-respond.test.ts`     | US-13        | PATCH /api/v1/connections/[id] accept/decline: accept updates status to accepted; decline updates to rejected; 401 unauthenticated; 403 cannot respond to own request; 404 not found; 409 already responded                                                                                                                               | 14    |
-| `tests/topic-tags.test.ts`              | AI tags      | Tag sanitizing, keyword fallback, Dice similarity; Claude tagger failure/refusal/junk falls back to keywords; save sends tags in RPC payload; reviewed tags re-sanitized; preview endpoint 401/422/429/200; related vs exact ranking; tags never cross courses; `or()` search filter; connection eligibility via shared tag               | 25    |
+| `tests/topic-tags.test.ts`              | AI tags      | Tag sanitizing, keyword fallback, Dice similarity; Gemini tagger failure/block/junk falls back to keywords; save sends tags in RPC payload; reviewed tags re-sanitized; preview endpoint 401/422/429/200; related vs exact ranking; tags never cross courses; `or()` search filter; connection eligibility via shared tag                 | 25    |
 
 **Total: 250 passing tests.** All tests cover at least one error, edge, or permission case as required by the definition of done.
 
@@ -425,8 +428,8 @@ This page previously used no CSS-variable theming (plain borders, transparent ba
 
 Course-topic goals are now tagged with normalized concept tags, so classmates who describe the same material differently ("Graph algorithms – BFS/DFS" vs "Graph traversal") still match.
 
-- **Tag generation** — on save (or on demand via **Suggest tags** on `/partners`), Claude (`claude-opus-5-5`, low effort, JSON-schema output, server-side model fallbacks enabled) returns 3–6 kebab-case tags. Only the topic and course code are sent — no names or personal data. Any failure (no API key, timeout, refusal, malformed output) falls back to deterministic keyword tags, so saving never depends on the AI.
-- **Review before saving** — tags appear as removable chips with a source badge (Suggested by Claude / Keyword fallback / Edited by you); students can add their own. Client-sent tags are re-sanitized server-side.
+- **Tag generation** — on save (or on demand via **Suggest tags** on `/partners`), Gemini (`gemini-3.8-flash` by default, low thinking level, JSON-schema output, 8 s timeout) returns 3–6 kebab-case tags. Only the topic and course code are sent — no names or personal data. Any failure (no API key, timeout, refusal, malformed output) falls back to deterministic keyword tags, so saving never depends on the AI.
+- **Review before saving** — tags appear as removable chips with a source badge (Suggested by Gemini / Keyword fallback / Edited by you); students can add their own. Client-sent tags are re-sanitized server-side.
 - **Related-topic matching** — same institution and course, plus exact topic **or** at least one shared tag. Exact topics score 100 on the topic component; related topics score 40–95 by tag overlap (Dice coefficient), so exact matches always rank first. Match cards show an **Exact topic** or **Related topic** badge with the shared tags.
 - **Consistent eligibility** — connection requests and the paused-status check accept the same shared-tag rule as search.
 - **New API** — `POST /api/v1/matching-goals/topic-tags` (auth required, per-user rate limit 12/min, `private, no-store`).

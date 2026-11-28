@@ -1,13 +1,13 @@
 /**
- * Server-only Claude tagger for AI topic tags (see ./topic-tags.ts).
+ * Server-only Gemini tagger for AI topic tags (see ./topic-tags.ts).
  *
- * Tags come from Claude when ANTHROPIC_API_KEY is configured on the server.
+ * Tags come from Gemini when GEMINI_API_KEY is configured on the server.
  * Every failure path (no key, timeout, refusal, malformed output, API error)
  * falls back to deterministic keyword tags, so saving a goal never depends on
- * the AI being available. Only the topic and course code are sent to Claude —
+ * the AI being available. Only the topic and course code are sent to Gemini —
  * never a name, email, institution, or any other personal detail.
  */
-import Anthropic from "@anthropic-ai/sdk";
+import { createStructuredCall } from "../ai/gemini";
 import { keywordTags, sanitizeTags, type TopicTagResult } from "./topic-tags";
 
 /** Anything that can propose raw tags for a topic. Injected in tests. */
@@ -46,41 +46,28 @@ const TAG_SCHEMA = {
 } as const;
 
 /**
- * Claude-backed tagger, or null when no API key is configured.
+ * Gemini-backed tagger, or null when no API key is configured.
  * Uses a short timeout so a slow call degrades to keyword tags instead of
  * holding up the save.
  */
-export function createClaudeTagger(
-  apiKey: string | undefined = process.env.ANTHROPIC_API_KEY
+export function createGeminiTagger(
+  apiKey: string | undefined = process.env.GEMINI_API_KEY
 ): TopicTagger | null {
-  if (!apiKey) return null;
-  const client = new Anthropic({ apiKey, timeout: 8_000, maxRetries: 1 });
+  const call = createStructuredCall(apiKey);
+  if (!call) return null;
   return async (topic, courseCode) => {
-    const response = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      max_tokens: 512,
+    const parsed = await call({
       system: SYSTEM_PROMPT,
-      output_config: { effort: "low", format: { type: "json_schema", schema: TAG_SCHEMA } },
-      messages: [
-        {
-          role: "user",
-          content: `Course code: ${courseCode?.trim() || "(none)"}\nTopic: ${topic.trim()}`,
-        },
-      ],
+      schema: TAG_SCHEMA,
+      maxTokens: 512,
+      user: `Course code: ${courseCode?.trim() || "(none)"}\nTopic: ${topic.trim()}`,
     });
-    if (response.stop_reason === "refusal") throw new Error("Topic tagging was refused.");
-    const block = response.content.find((b) => b.type === "text");
-    if (!block || block.type !== "text") throw new Error("No tag output.");
-    const parsed: unknown = JSON.parse(block.text);
-    if (!parsed || typeof parsed !== "object") throw new Error("Malformed tag output.");
     return (parsed as { tags?: unknown }).tags;
   };
 }
 
 let cachedTagger: TopicTagger | null | undefined;
 function defaultTagger() {
-  if (cachedTagger === undefined) cachedTagger = createClaudeTagger();
+  if (cachedTagger === undefined) cachedTagger = createGeminiTagger();
   return cachedTagger;
 }
