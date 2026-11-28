@@ -374,16 +374,16 @@ export function DashboardClient({
 
       {/* Main Content */}
       <main
-        className="ml-64 mr-72 min-h-screen px-8 py-12"
+        className="min-h-screen px-4 py-6 sm:px-6 sm:py-8 lg:ml-64 lg:px-8 lg:py-12 xl:mr-72"
         style={{
           backgroundColor: "var(--bg-page)",
         }}
       >
         <div className="max-w-4xl">
           {/* Welcome Section */}
-          <section className="mb-10">
+          <section className="mb-6 sm:mb-10">
             <div
-              className="rounded-3xl border p-8 bg-gradient-to-br from-indigo-600 to-indigo-700 text-white"
+              className="rounded-3xl border p-6 sm:p-8 bg-gradient-to-br from-indigo-600 to-indigo-700 text-white"
               style={{
                 borderColor: "rgba(255, 255, 255, 0.1)",
               }}
@@ -395,10 +395,10 @@ export function DashboardClient({
                   day: "numeric",
                 })}
               </p>
-              <h1 className="text-4xl font-bold mb-2">
+              <h1 className="text-2xl sm:text-4xl font-bold mb-2">
                 Welcome back, {displayName.split(" ")[0]}!
               </h1>
-              <p className="text-indigo-100 text-lg">
+              <p className="text-indigo-100 text-base sm:text-lg">
                 You have {visibleReceivedCount} pending connection request
                 {visibleReceivedCount !== 1 ? "s" : ""}.
               </p>
@@ -406,7 +406,7 @@ export function DashboardClient({
           </section>
 
           {/* Stats Overview */}
-          <section className="mb-10 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <section className="mb-6 grid grid-cols-2 gap-3 sm:mb-10 sm:gap-4 lg:grid-cols-4">
             <div className="rounded-2xl border p-5" style={cardStyle}>
               <p className="text-xs font-semibold text-center" style={secondaryText}>
                 Courses
@@ -454,7 +454,7 @@ export function DashboardClient({
           </section>
 
           {/* Quick Actions */}
-          <section className="mb-10 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <section className="mb-8 grid grid-cols-1 gap-3 sm:mb-10 sm:gap-4 sm:grid-cols-2">
             <Link
               href="/partners"
               className="flex items-center gap-4 rounded-2xl border p-5 transition hover:opacity-85"
@@ -531,7 +531,7 @@ export function DashboardClient({
                       className="mt-4 flex items-center justify-between pt-4 border-t"
                       style={{ borderColor: "var(--border-card)" }}
                     >
-                      <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-indigo-600 dark:text-indigo-400">
                         View profile →
                       </span>
                       <div
@@ -575,7 +575,7 @@ export function DashboardClient({
           {/* Active Connections & Requests Grid */}
           <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Pending incoming requests */}
-            <div className="rounded-2xl border p-6" style={cardStyle}>
+            <div className="rounded-2xl border p-5 sm:p-6" style={cardStyle}>
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <h2 className="text-base font-bold" style={{ color: "var(--text-heading)" }}>
@@ -636,7 +636,7 @@ export function DashboardClient({
             </div>
 
             {/* Sent requests */}
-            <div className="rounded-2xl border p-6" style={cardStyle}>
+            <div className="rounded-2xl border p-5 sm:p-6" style={cardStyle}>
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-base font-bold" style={{ color: "var(--text-heading)" }}>
                   Awaiting Response
@@ -662,7 +662,10 @@ export function DashboardClient({
                       className="flex items-center justify-between gap-3 rounded-xl border p-4"
                       style={cardStyle}
                     >
-                      <p className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+                      <p
+                        className="min-w-0 truncate text-sm font-semibold"
+                        style={{ color: "var(--text-heading)" }}
+                      >
                         {request.session_topic || "Study session"}
                       </p>
                       {confirmingId === request.id ? (
@@ -685,7 +688,7 @@ export function DashboardClient({
                       ) : (
                         <button
                           onClick={() => setConfirmingId(request.id)}
-                          className="text-xs font-semibold text-red-600"
+                          className="shrink-0 text-xs font-semibold text-red-600"
                         >
                           Cancel
                         </button>
@@ -697,7 +700,7 @@ export function DashboardClient({
             </div>
 
             {/* Active connections */}
-            <div className="rounded-2xl border p-6" style={cardStyle}>
+            <div className="rounded-2xl border p-5 sm:p-6" style={cardStyle}>
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-base font-bold" style={{ color: "var(--text-heading)" }}>
                   Active Connections
@@ -785,7 +788,7 @@ export function DashboardClient({
               )}
 
               {!acceptedConnectionsCount && !courseCount && (
-                <div className="rounded-2xl border p-6" style={cardStyle}>
+                <div className="rounded-2xl border p-5 sm:p-6" style={cardStyle}>
                   <p className="text-sm text-center" style={{ color: "var(--text-muted)" }}>
                     Complete connections and add courses to unlock achievements
                   </p>
@@ -795,7 +798,7 @@ export function DashboardClient({
           </section>
 
           <footer
-            className="mt-12 border-t pt-6 text-center text-xs"
+            className="mt-12 hidden border-t pt-6 text-center text-xs xl:block"
             style={{ borderColor: "var(--border-nav)", color: "var(--text-muted)" }}
           >
             PartnerMatcher · Your study community

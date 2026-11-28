@@ -219,7 +219,7 @@ export function RightSidebar({
 
   return (
     <aside
-      className="fixed right-0 top-0 h-screen w-72 border-l overflow-y-auto p-6 space-y-6"
+      className="space-y-6 border-t px-4 py-6 sm:px-6 lg:ml-64 lg:px-8 xl:fixed xl:right-0 xl:top-0 xl:ml-0 xl:h-screen xl:w-72 xl:overflow-y-auto xl:border-l xl:border-t-0 xl:p-6"
       style={{
         backgroundColor: "var(--bg-page)",
         borderColor: "var(--border-card)",

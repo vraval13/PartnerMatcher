@@ -379,7 +379,7 @@ export function AvailabilityClient({ user, goals }: { user: User; goals: Availab
 
   return (
     <PageLayout user={user}>
-      <div className="px-8 py-10">
+      <div className="px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
         <div className="mx-auto max-w-5xl">
           {/* ── Header ── */}
           <header className="flex items-start justify-between gap-4">
@@ -396,7 +396,7 @@ export function AvailabilityClient({ user, goals }: { user: User; goals: Availab
                 <span style={{ color: "var(--text-sub)" }}>Availability</span>
               </nav>
               <h1
-                className="mt-3 text-3xl font-bold tracking-tight"
+                className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl"
                 style={{ color: "var(--text-heading)" }}
               >
                 Availability
@@ -510,7 +510,7 @@ export function AvailabilityClient({ user, goals }: { user: User; goals: Availab
                 ))}
               </div>
 
-              <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
                 {/* ── Weekly schedule ── */}
                 <section className="rounded-2xl border p-5 sm:p-6" style={cardStyle}>
                   <div className="flex items-center justify-between gap-3">
