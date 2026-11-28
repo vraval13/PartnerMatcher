@@ -5,6 +5,69 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.11.0] — 2026-11-28 (Partner Chat & Live Meetings)
+
+### Added
+
+- **One-to-one chat** (`/messages`) between the two students of an **accepted** connection
+  - Split view: conversation list (search, last-message preview, unread badges, newest activity first) and a live thread (day separators, grouped bubbles, "Seen" receipt on your latest message, typing indicator, "Load earlier messages", Enter to send / Shift+Enter for a new line, 2000-char limit)
+  - Real time through Supabase Realtime: Postgres Changes on `connection_messages` / `connection_reads` (delivered under RLS) and a broadcast typing signal that carries no message content
+  - Closed connections (cancelled / rejected / blocked) keep their history readable but stop accepting messages
+  - `GET /api/v1/conversations`, `GET|POST /api/v1/connections/[id]/messages`, `POST /api/v1/connections/[id]/read` (`lib/chat/http.ts`) — 401 / 404 (`CONVERSATION_NOT_FOUND`) / 409 (`CHAT_CLOSED`) / 422 (`EMPTY_MESSAGE`, `MESSAGE_TOO_LONG`) / 429 (30 messages/min)
+- **Live video meetings** (`/meet/[id]`) with LiveKit
+  - Device check first (camera / mic preview and selection), then a full-screen `VideoConference` room: grid and focus layouts, screen share, mute, device switching, in-call chat
+  - `POST /api/v1/connections/[id]/call` (`lib/chat/call.ts`) signs a 2-hour token for **one room** (`pm-connection-<id>`) as the signed-in user, only for participants of an accepted connection; no room create / list / admin grants. 503 `CALL_UNAVAILABLE` when LiveKit isn't configured; 429 at 10/min
+  - Starting a call posts a "call" card in the chat so the partner gets a **Join** button instantly
+- **Entry points** — "Messages" in the sidebar with a live unread badge; **Message** and **Video call** buttons on accepted requests in `/requests`; **Video call** in each chat header
+- Migration `20261128000000_partner_chat.sql` — `connection_messages`, `connection_reads`, `list_conversations()` RPC, Realtime publication
+- `tests/partner-chat.test.ts` (14) and `tests/partner-chat-database.test.ts` (1, real Postgres RLS) — total **283 tests**
+
+### Changed
+
+- New server-only env vars `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; new deps `livekit-server-sdk`, `livekit-client`, `@livekit/components-react`, `@livekit/components-styles`
+
+---
+
+## [0.10.0] — 2026-11-28 (Smart Connect & Goal from One Sentence)
+
+### Added
+
+- **Smart Connect** — "Draft for me" on the Send request modal. Gemini proposes a session topic, picks one of the real shared free windows (by index, so it can never invent a time), a duration, and a short message; the student edits everything before sending, and `POST /api/v1/connections` still runs every US-08 / US-09 check
+  - `POST /api/v1/ai/draft-request` (`lib/ai/draft-request.ts`) — 401 / 422 / 429 / 404 (`CANDIDATE_NOT_IN_RESULTS` when no longer a match); windows come from the engine's availability overlap, rounded to the quarter hour, ≥30 min, never in the past
+  - Falls back to a deterministic template when `GEMINI_API_KEY` is unset or the AI fails; the greeting with the partner's name is added server-side, so no names reach Gemini
+  - UI: Smart Connect panel with source badge, clickable "Times you are both free" chips (keeps session length, clamped to the window)
+- **Goal from one sentence** — "Describe your goal" box above the goal form. Gemini extracts category, course code, assignment, due/exam dates, timezone and weekly availability, and the form fills in for review
+  - `POST /api/v1/ai/parse-goal` (`lib/ai/goal-parser.ts`) — AI output is normalized as untrusted input, merged with `mergeDraft` (`lib/ai/goal-draft.ts`, shared with the client), and checked with the unchanged `validateGoal` / `information.ts` validators; returns `filled` fields and the `issues` still blocking save
+  - 503 `AI_UNAVAILABLE` without a key (the form stays fully manual); 422 `INVALID_TEXT` / `NOT_A_GOAL`; 429 rate limit. Only the sentence, today's date and the browser timezone are sent to Gemini
+- `lib/ai/gemini.ts` — shared server-only structured-output helper (used by topic tags, Smart Connect, goal parsing)
+- **`tests/ai-assist.test.ts`** — 18 tests — total **268 tests**
+
+### Changed
+
+- **AI provider switched from Claude to Gemini** for all AI features (topic tags included) — `@google/genai` replaces `@anthropic-ai/sdk`; `GEMINI_API_KEY` (and optional `GEMINI_MODEL`, default `gemini-3.8-flash`) replace `ANTHROPIC_API_KEY`. Calls use `responseJsonSchema` structured output, low thinking level, 8 s timeout (15 s for goal parsing), and are treated as failures when blocked, truncated, or stopped early
+- `lib/matching/topic-tagger.ts` uses the shared `lib/ai/gemini.ts` helper; `createClaudeTagger` → `createGeminiTagger`
+
+---
+
+## [0.9.0] — 2026-11-26 (AI Topic Tags)
+
+### Added
+
+- **AI topic tags** for course-topic matching goals — `lib/matching/topic-tags.ts` (sanitize, keyword fallback, Dice similarity; client-safe) and `lib/matching/topic-tagger.ts` (server-only Claude tagger: `claude-opus-5-5`, effort `low`, JSON-schema structured output, server-side model fallbacks, 8 s timeout, 1 retry)
+- **`POST /api/v1/matching-goals/topic-tags`** — preview tags before saving; 401 unauthenticated, 422 invalid topic, 429 per-user rate limit, `Cache-Control: private, no-store`
+- **Migration `20261126000000_ai_topic_tags.sql`** — `matching_goals.topic_tags text[]` (check: ≤8 tags, `^[a-z0-9][a-z0-9-]{0,39}$`), partial GIN index, keyword backfill of existing course goals; `create_matching_goal` stores tags for course-topic goals only
+- **UI** — "AI topic tags" panel under the course topic (Suggest / Regenerate, removable chips, add-your-own input, source badge, loading skeleton); tag chips on the selected saved goal; **Exact topic** / **Related topic** badges with shared tags on match cards; scoring note explains related-topic scores
+- **`tests/topic-tags.test.ts`** — 25 tests; `tests/matching-database.test.ts` now also applies the migration in PGlite (backfill parity with TypeScript, constraints, course-only storage, pause check via shared tag) — total **250 tests**
+- `ANTHROPIC_API_KEY` (optional, server-only) in `.env.example`
+
+### Changed
+
+- **Course-topic eligibility** (`engine.ts`, `findMatches`, `isEligibleCandidate`, `matching_goal_is_paused`) — exact topic **or** at least one shared tag, within the same institution and course
+- **Topic score** — exact topic 100; related topic `round(40 + 55 × Dice)` (40–95), so exact matches always rank first
+- Match results include `topic_match` (`exact` | `related`), `shared_tags`, and `topic_tags`; `POST /api/v1/matching-goals` returns `topic_tags` and `tag_source`
+
+---
+
 ## [0.8.1] — 2026-11-25 (US-10 — View Sent Connection Requests)
 
 ### Added

@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Subset of matching_goals columns needed for eligibility checking. */
 const GOAL_FIELDS =
-  "id,user_id,information_version,category,subject_or_skill_key,exam_date,mode,institution_key,course_key,topic_key,assignment_id,is_listed,archived_at";
+  "id,user_id,information_version,category,subject_or_skill_key,exam_date,mode,institution_key,course_key,topic_key,topic_tags,assignment_id,is_listed,archived_at";
 
 // ── types ────────────────────────────────────────────────────────────────────
 
@@ -31,6 +31,7 @@ type GoalRow = {
   institution_key: string | null;
   course_key: string | null;
   topic_key: string | null;
+  topic_tags?: string[] | null;
   assignment_id: string | null;
   is_listed: boolean;
   archived_at: string | null;
@@ -195,7 +196,10 @@ export function isEligibleCandidate(own: GoalRow, candidate: GoalRow | null): bo
   if (own.mode === "assignment") {
     return candidate.assignment_id === own.assignment_id;
   }
-  return candidate.topic_key === own.topic_key;
+  // Same rule as search: exact topic, or a related topic sharing an AI topic tag.
+  if (candidate.topic_key === own.topic_key) return true;
+  const ownTags = new Set(own.topic_tags ?? []);
+  return (candidate.topic_tags ?? []).some((tag) => ownTags.has(tag));
 }
 
 // ── main handler ─────────────────────────────────────────────────────────────

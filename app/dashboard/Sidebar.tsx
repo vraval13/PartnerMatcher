@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { useTheme } from "@/app/components/ThemeProvider";
+import { useUnreadMessages } from "@/app/messages/useUnreadMessages";
 
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const common = {
@@ -45,6 +46,12 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
         <svg {...common}>
           <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
           <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+        </svg>
+      );
+    case "chat":
+      return (
+        <svg {...common}>
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
       );
     case "clock":
@@ -90,12 +97,14 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 export function Sidebar({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const pathname = usePathname();
   const { theme, toggle } = useTheme();
+  const unread = useUnreadMessages(user.id, pathname);
 
   const navigationItems = [
     { label: "Dashboard", href: "/dashboard", icon: "home" },
     { label: "Study Partners", href: "/partners", icon: "users" },
     { label: "Availability", href: "/availability", icon: "clock" },
     { label: "Requests", href: "/requests", icon: "inbox" },
+    { label: "Messages", href: "/messages", icon: "chat" },
     { label: "My Courses", href: "/profile/courses", icon: "book" },
   ];
 
@@ -179,7 +188,16 @@ export function Sidebar({ user, onSignOut }: { user: User; onSignOut: () => void
                 }}
               >
                 <Icon name={item.icon} size={18} />
-                {item.label}
+                <span className="flex-1">{item.label}</span>
+                {item.href === "/messages" && unread > 0 && (
+                  <span
+                    className="min-w-[20px] rounded-full px-1.5 py-0.5 text-center text-[11px] font-bold leading-none"
+                    style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+                    aria-label={`${unread} unread message${unread === 1 ? "" : "s"}`}
+                  >
+                    {unread > 99 ? "99+" : unread}
+                  </span>
+                )}
               </Link>
             );
           })}

@@ -12,6 +12,7 @@ import type {
 import { Sidebar } from "@/app/dashboard/Sidebar";
 import { createClient } from "@/lib/supabase/client";
 import { useTheme } from "@/app/components/ThemeProvider";
+import { DRAFT_FIELD_LABELS, mergeDraft, type GoalDraft } from "@/lib/ai/goal-draft";
 
 /* -------------------------------------------------------------------------- */
 /*  Types & constants                                                          */
@@ -20,6 +21,15 @@ import { useTheme } from "@/app/components/ThemeProvider";
 type Match = ReturnType<typeof rankCandidates>[number];
 type ExamDatesValue = Pick<GoalInput, "exam_date" | "prep_start" | "prep_end">;
 type Notice = { kind: "error" | "success"; text: string } | null;
+type SessionWindow = { start: string; end: string };
+type DraftInfo = { source: "ai" | "template"; windows: SessionWindow[] };
+type AssistResult = { filled: (keyof GoalDraft)[]; issues: MatchingFieldError[] };
+
+const goalExamples = [
+  "Partner for CS-GY 6083 HW3 at NYU, due Friday, free weekday evenings EST",
+  "Prepping for my Calculus II final on Dec 15, free weekends 10am–1pm",
+  "Practice Spanish conversation online, Tuesday and Thursday nights",
+];
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -92,6 +102,23 @@ function parseSessionTime(value: string) {
   // Reject rolled-over dates and local times that do not exist during a DST change.
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 16) === isoLocal ? date : null;
+}
+
+/** ISO instant → "YYYY-MM-DD HH:MM" in the browser's time zone (the modal's input format). */
+function toSessionInput(iso: string) {
+  const date = new Date(iso);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16).replace("T", " ");
+}
+
+function windowLabel(window: SessionWindow) {
+  const start = new Date(window.start);
+  const end = new Date(window.end);
+  const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return {
+    day: start.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }),
+    time: `${time(start)} – ${time(end)}`,
+  };
 }
 
 class ApiError extends Error {
@@ -225,7 +252,530 @@ const icons = {
       <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
     </>
   ),
+  sparkle: (
+    <>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" />
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z" />
+      <circle cx="7.5" cy="7.5" r="1.5" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 11h18" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9v4M12 17h.01" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+      <path d="M21 3v5h-5M3 21v-5h5" />
+    </>
+  ),
 };
+
+/* -------------------------------------------------------------------------- */
+/*  AI topic tags                                                             */
+/* -------------------------------------------------------------------------- */
+
+type TagSourceLabel = "ai" | "keyword" | "custom" | null;
+
+function TopicTagsPanel({
+  tags,
+  source,
+  busy,
+  error,
+  canSuggest,
+  onSuggest,
+  onRemove,
+  onAdd,
+}: {
+  tags: string[];
+  source: TagSourceLabel;
+  busy: boolean;
+  error: string;
+  canSuggest: boolean;
+  onSuggest: () => void;
+  onRemove: (tag: string) => void;
+  onAdd: (tag: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const hasTags = tags.length > 0;
+  const sourceBadge =
+    source === "ai"
+      ? { label: "Suggested by Gemini", tone: "brand" as const }
+      : source === "keyword"
+        ? { label: "Keyword fallback", tone: "neutral" as const }
+        : source === "custom"
+          ? { label: "Edited by you", tone: "neutral" as const }
+          : null;
+
+  function submitDraft() {
+    const value = draft.trim();
+    if (!value) return;
+    onAdd(value);
+    setDraft("");
+  }
+
+  return (
+    <div
+      className="rounded-xl border p-4"
+      style={{
+        borderColor: "var(--brand-soft-border)",
+        background:
+          "linear-gradient(135deg, var(--brand-soft-bg) 0%, transparent 70%), var(--bg-card)",
+      }}
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{ backgroundColor: "var(--brand-soft-bg)", color: "var(--brand-strong)" }}
+          >
+            <Icon d={icons.sparkle} size={16} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+                AI topic tags
+              </p>
+              {sourceBadge && hasTags && <Chip tone={sourceBadge.tone}>{sourceBadge.label}</Chip>}
+            </div>
+            <p className="mt-0.5 text-xs leading-5" style={{ color: "var(--text-muted)" }}>
+              Classmates who describe the same material differently can still match with you through
+              shared tags.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onSuggest}
+          disabled={!canSuggest || busy}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--brand-soft-border)",
+            color: "var(--brand-strong)",
+          }}
+        >
+          {busy ? <Spinner /> : <Icon d={hasTags ? icons.refresh : icons.sparkle} size={13} />}
+          {busy ? "Analyzing topic…" : hasTags ? "Regenerate" : "Suggest tags"}
+        </button>
+      </div>
+
+      {busy && !hasTags && (
+        <div className="mt-4 flex flex-wrap gap-2" aria-hidden="true">
+          {[64, 88, 52, 76].map((w) => (
+            <span
+              key={w}
+              className="h-6 animate-pulse rounded-full"
+              style={{ width: w, backgroundColor: "var(--bg-row)" }}
+            />
+          ))}
+        </div>
+      )}
+
+      {hasTags && (
+        <ul className="mt-4 flex flex-wrap gap-2" aria-label="Topic tags">
+          {tags.map((tag) => (
+            <li key={tag}>
+              <span
+                className="inline-flex items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-xs font-medium"
+                style={{
+                  backgroundColor: "var(--brand-soft-bg)",
+                  color: "var(--brand-strong)",
+                  borderColor: "var(--brand-soft-border)",
+                }}
+              >
+                <span className="opacity-60">#</span>
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => onRemove(tag)}
+                  className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full transition hover:bg-black/10 dark:hover:bg-white/10"
+                  aria-label={`Remove tag ${tag}`}
+                >
+                  <Icon d={icons.close} size={10} />
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {hasTags && tags.length < 8 && (
+        <div className="mt-3 flex items-center gap-2">
+          <input
+            value={draft}
+            maxLength={40}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submitDraft();
+              }
+            }}
+            placeholder="Add a tag, e.g. dynamic-programming"
+            aria-label="Add a topic tag"
+            className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs outline-none transition focus:ring-2"
+            style={{
+              backgroundColor: "var(--bg-card-inner)",
+              borderColor: "var(--border-card)",
+              color: "var(--text-heading)",
+            }}
+          />
+          <button
+            type="button"
+            onClick={submitDraft}
+            disabled={!draft.trim()}
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-40"
+            style={{ color: "var(--brand)" }}
+          >
+            <Icon d={icons.plus} size={12} />
+            Add
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 text-xs" style={{ color: "#dc2626" }} role="alert">
+          {error}
+        </p>
+      )}
+
+      <p className="mt-3 text-[11px] leading-4" style={{ color: "var(--text-muted)" }}>
+        {hasTags
+          ? "Review the tags, then save. Only your topic and course code are sent for analysis."
+          : canSuggest
+            ? "Optional — if you skip this, tags are generated automatically when you save."
+            : "Enter a course topic to get tag suggestions."}
+      </p>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  AI assistants: one-sentence goal & Smart Connect                          */
+/* -------------------------------------------------------------------------- */
+
+const aiCardStyle: React.CSSProperties = {
+  borderColor: "var(--brand-soft-border)",
+  background: "linear-gradient(135deg, var(--brand-soft-bg) 0%, transparent 70%), var(--bg-card)",
+};
+
+function AiHeader({ title, badge, body }: { title: string; badge?: ReactNode; body: string }) {
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <span
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+        style={{ backgroundColor: "var(--brand-soft-bg)", color: "var(--brand-strong)" }}
+      >
+        <Icon d={icons.sparkle} size={16} />
+      </span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+            {title}
+          </p>
+          {badge}
+        </div>
+        <p className="mt-0.5 text-xs leading-5" style={{ color: "var(--text-muted)" }}>
+          {body}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function GoalAssistant({
+  text,
+  onText,
+  busy,
+  error,
+  result,
+  onSubmit,
+  onDismiss,
+}: {
+  text: string;
+  onText: (value: string) => void;
+  busy: boolean;
+  error: string;
+  result: AssistResult | null;
+  onSubmit: () => void;
+  onDismiss: () => void;
+}) {
+  const ready = text.trim().length >= 8 && !busy;
+  return (
+    <div className="rounded-xl border p-4" style={aiCardStyle} aria-live="polite">
+      <AiHeader
+        title="Describe your goal"
+        badge={<Chip tone="brand">AI assist</Chip>}
+        body="Type one sentence and Gemini fills in the form below. You review everything before saving."
+      />
+
+      <textarea
+        className={`${inputClass} mt-3 resize-none`}
+        rows={2}
+        maxLength={500}
+        value={text}
+        disabled={busy}
+        onChange={(e) => onText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+        placeholder="e.g. I need a partner for CS-GY 6083 HW3, due Friday, free weekday evenings EST"
+        aria-label="Describe your study goal in one sentence"
+      />
+
+      {!text && !result && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+            Try:
+          </span>
+          {goalExamples.map((example) => (
+            <button
+              key={example}
+              type="button"
+              onClick={() => onText(example)}
+              className="max-w-full truncate rounded-full border px-2.5 py-1 text-[11px] transition hover:opacity-80"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-card)",
+                color: "var(--text-sub)",
+              }}
+            >
+              {example}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+          {text.length}/500 · Only this sentence is sent to Gemini.
+        </span>
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={!ready}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+        >
+          {busy ? <Spinner /> : <Icon d={icons.sparkle} size={13} />}
+          {busy ? "Reading your goal…" : "Fill the form"}
+        </button>
+      </div>
+
+      {busy && (
+        <div className="mt-3 space-y-2" aria-hidden="true">
+          {["w-3/4", "w-1/2"].map((w) => (
+            <div
+              key={w}
+              className={`h-3 ${w} animate-pulse rounded`}
+              style={{ backgroundColor: "var(--bg-row)" }}
+            />
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 text-xs" style={{ color: "#dc2626" }} role="alert">
+          {error}
+        </p>
+      )}
+
+      {result && (
+        <div
+          className="mt-3 rounded-lg border p-3"
+          style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p
+              className="flex items-center gap-1.5 text-xs font-semibold"
+              style={{ color: "#16a34a" }}
+            >
+              <Icon d={icons.check} size={13} />
+              Filled {result.filled.length} {result.filled.length === 1 ? "field" : "fields"} from
+              your description
+            </p>
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="opacity-50 transition hover:opacity-100"
+              aria-label="Dismiss summary"
+            >
+              <Icon d={icons.close} size={12} />
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {result.filled.map((field) => (
+              <Chip key={field} tone="brand">
+                {DRAFT_FIELD_LABELS[field]}
+              </Chip>
+            ))}
+          </div>
+          {result.issues.length > 0 ? (
+            <div
+              className="mt-3 rounded-lg border p-2.5"
+              style={{
+                backgroundColor: "rgba(217,119,6,0.08)",
+                borderColor: "rgba(217,119,6,0.3)",
+              }}
+            >
+              <p
+                className="flex items-center gap-1.5 text-xs font-semibold"
+                style={{ color: "#d97706" }}
+              >
+                <Icon d={icons.alert} size={13} />
+                Still needed before saving
+              </p>
+              <ul className="mt-1.5 space-y-1 pl-5 text-xs" style={{ color: "var(--text-sub)" }}>
+                {result.issues.map((issue) => (
+                  <li key={`${issue.field}-${issue.message}`} className="list-disc">
+                    {issue.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="mt-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+              Passed the same checks as Save. Review the details, then save your goal.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SmartConnectPanel({
+  busy,
+  error,
+  info,
+  activeStart,
+  onDraft,
+  onPick,
+}: {
+  busy: boolean;
+  error: string;
+  info: DraftInfo | null;
+  activeStart: string;
+  onDraft: () => void;
+  onPick: (window: SessionWindow) => void;
+}) {
+  return (
+    <div className="mt-5 rounded-xl border p-4" style={aiCardStyle} aria-live="polite">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <AiHeader
+          title="Smart Connect"
+          badge={
+            info && (
+              <Chip tone={info.source === "ai" ? "brand" : "neutral"}>
+                {info.source === "ai" ? "Drafted by Gemini" : "Quick template"}
+              </Chip>
+            )
+          }
+          body="Draft a topic, a time you are both free, and a short note. Edit anything before sending."
+        />
+        <button
+          type="button"
+          onClick={onDraft}
+          disabled={busy}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--brand-soft-border)",
+            color: "var(--brand-strong)",
+          }}
+        >
+          {busy ? <Spinner /> : <Icon d={info ? icons.refresh : icons.sparkle} size={13} />}
+          {busy ? "Drafting…" : info ? "Redraft" : "Draft for me"}
+        </button>
+      </div>
+
+      {busy && !info && (
+        <div className="mt-4 flex flex-wrap gap-2" aria-hidden="true">
+          {[110, 96, 120].map((w) => (
+            <span
+              key={w}
+              className="h-9 animate-pulse rounded-lg"
+              style={{ width: w, backgroundColor: "var(--bg-row)" }}
+            />
+          ))}
+        </div>
+      )}
+
+      {info && (
+        <div className="mt-4">
+          <p
+            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <Icon d={icons.calendar} size={12} />
+            Times you are both free
+          </p>
+          {info.windows.length ? (
+            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Shared free times">
+              {info.windows.map((w) => {
+                const label = windowLabel(w);
+                const active = activeStart === toSessionInput(w.start);
+                return (
+                  <button
+                    key={w.start}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onPick(w)}
+                    className="rounded-lg border px-2.5 py-1.5 text-left transition hover:opacity-90"
+                    style={{
+                      backgroundColor: active ? "var(--brand)" : "var(--bg-card)",
+                      borderColor: active ? "var(--brand)" : "var(--border-card)",
+                      color: active ? "var(--brand-fg)" : "var(--text-sub)",
+                    }}
+                  >
+                    <span className="block text-[11px] font-semibold">{label.day}</span>
+                    <span className="block text-[11px] opacity-80">{label.time}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+              No upcoming shared window of 30+ minutes. Enter a time below.
+            </p>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 text-xs" style={{ color: "#dc2626" }} role="alert">
+          {error}
+        </p>
+      )}
+
+      {info && (
+        <p className="mt-3 text-[11px] leading-4" style={{ color: "var(--text-muted)" }}>
+          Nothing is sent until you select Send request. The request still goes through the usual
+          eligibility and duplicate checks.
+        </p>
+      )}
+    </div>
+  );
+}
 
 /* -------------------------------------------------------------------------- */
 /*  Small presentational components                                            */
@@ -582,6 +1132,9 @@ export default function PartnersClient({ user }: { user: User }) {
   const [notice, setNotice] = useState<Notice>(null);
   const [fieldErrors, setFieldErrors] = useState<MatchingFieldError[]>([]);
   const [busy, setBusy] = useState(false);
+  const [tagSource, setTagSource] = useState<TagSourceLabel>(null);
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState("");
   const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [paused, setPaused] = useState(false);
@@ -605,6 +1158,15 @@ export default function PartnersClient({ user }: { user: User }) {
     Record<string, { id: string; status: string }>
   >({});
   const [cancelBusy, setCancelBusy] = useState<string | null>(null);
+
+  // AI assists
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState("");
+  const [draftInfo, setDraftInfo] = useState<DraftInfo | null>(null);
+  const [assistText, setAssistText] = useState("");
+  const [assistBusy, setAssistBusy] = useState(false);
+  const [assistError, setAssistError] = useState("");
+  const [assistResult, setAssistResult] = useState<AssistResult | null>(null);
 
   // Favorites
   const [favoriteGoalIds, setFavoriteGoalIds] = useState<string[]>([]);
@@ -662,7 +1224,57 @@ export default function PartnersClient({ user }: { user: User }) {
   /* -------------------------------- Handlers -------------------------------- */
 
   function change<K extends keyof GoalInput>(key: K, value: GoalInput[K]) {
-    setForm((f) => ({ ...f, [key]: value }));
+    // Tags describe one specific topic; editing the topic or course makes them stale.
+    const staleTags = key === "topic" || key === "course_code";
+    setForm((f) => ({ ...f, [key]: value, ...(staleTags ? { topic_tags: [] } : {}) }));
+    if (staleTags) {
+      setTagSource(null);
+      setTagError("");
+    }
+  }
+
+  async function suggestTags() {
+    const topic = form.topic?.trim();
+    if (!topic) return;
+    setTagBusy(true);
+    setTagError("");
+    try {
+      const data = await api("/api/v1/matching-goals/topic-tags", {
+        method: "POST",
+        body: JSON.stringify({ topic, course_code: form.course_code ?? "" }),
+      });
+      setForm((f) => ({ ...f, topic_tags: data.tags }));
+      setTagSource(data.source);
+      if (!data.tags.length)
+        setTagError("No tags found for this topic. Try a more specific topic.");
+    } catch (e) {
+      setTagError(e instanceof Error ? e.message : "Unable to suggest tags right now.");
+    } finally {
+      setTagBusy(false);
+    }
+  }
+
+  function removeTag(tag: string) {
+    setForm((f) => ({ ...f, topic_tags: (f.topic_tags ?? []).filter((t) => t !== tag) }));
+    setTagSource("custom");
+  }
+
+  function addTag(raw: string) {
+    const tag = raw
+      .toLowerCase()
+      .replace(/c\+\+/g, "cpp")
+      .replace(/c#/g, "csharp")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40);
+    if (!tag) return;
+    setForm((f) => {
+      const current = f.topic_tags ?? [];
+      return current.includes(tag) || current.length >= 8
+        ? f
+        : { ...f, topic_tags: [...current, tag] };
+    });
+    setTagSource("custom");
   }
 
   function slot(index: number, patch: Partial<Slot>) {
@@ -716,7 +1328,14 @@ export default function PartnersClient({ user }: { user: User }) {
       setSelected(saved.id);
       setMatches(null);
       setSearchMessage("");
-      showSuccess("Goal saved. Select Find partners to search.");
+      const tagCount = Array.isArray(saved.topic_tags) ? saved.topic_tags.length : 0;
+      showSuccess(
+        tagCount
+          ? `Goal saved with ${tagCount} topic ${tagCount === 1 ? "tag" : "tags"}. Select Find partners to search.`
+          : "Goal saved. Select Find partners to search."
+      );
+      setForm((f) => ({ ...f, topic_tags: [] }));
+      setTagSource(null);
     } catch (e) {
       if (e instanceof ApiError) setFieldErrors(e.fieldErrors);
       showError(e instanceof Error ? e.message : "Unable to save.");
@@ -833,7 +1452,80 @@ export default function PartnersClient({ user }: { user: User }) {
     });
     setConnectError("");
     setConnectFieldErrors([]);
+    setDraftInfo(null);
+    setDraftError("");
     setConnectTarget(m);
+  }
+
+  /** Smart Connect: ask the server for a draft and pre-fill the (still editable) modal. */
+  async function draftRequest() {
+    if (!connectTarget || !selected) return;
+    setDraftBusy(true);
+    setDraftError("");
+    try {
+      const data = await api("/api/v1/ai/draft-request", {
+        method: "POST",
+        body: JSON.stringify({
+          goal_id: selected,
+          candidate_goal_id: connectTarget.candidate_goal_id,
+        }),
+      });
+      setConnectForm({
+        session_topic: data.session_topic ?? "",
+        proposed_start: data.proposed_start ? toSessionInput(data.proposed_start) : "",
+        proposed_end: data.proposed_end ? toSessionInput(data.proposed_end) : "",
+        message: data.message ?? "",
+      });
+      setConnectFieldErrors([]);
+      setDraftInfo({ source: data.source, windows: data.windows ?? [] });
+    } catch (e) {
+      setDraftError(e instanceof Error ? e.message : "Unable to draft a request right now.");
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  /** Pick a shared window: keep the current session length (default 60 min), clamped to the window. */
+  function pickWindow(w: SessionWindow) {
+    const start = parseSessionTime(connectForm.proposed_start);
+    const end = parseSessionTime(connectForm.proposed_end);
+    const minutes = start && end && end > start ? (end.getTime() - start.getTime()) / 60000 : 60;
+    const windowStart = new Date(w.start).getTime();
+    const finish = Math.min(windowStart + minutes * 60000, new Date(w.end).getTime());
+    setConnectForm((f) => ({
+      ...f,
+      proposed_start: toSessionInput(w.start),
+      proposed_end: toSessionInput(new Date(finish).toISOString()),
+    }));
+    setConnectFieldErrors([]);
+  }
+
+  /** One-sentence goal: Gemini extracts fields; the form fills in and is saved through normal validation. */
+  async function fillFromText() {
+    const text = assistText.trim();
+    if (text.length < 8) return;
+    setAssistBusy(true);
+    setAssistError("");
+    setAssistResult(null);
+    try {
+      const data = await api("/api/v1/ai/parse-goal", {
+        method: "POST",
+        body: JSON.stringify({
+          text,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          current: form,
+        }),
+      });
+      setForm((f) => mergeDraft(data.draft as GoalDraft, f));
+      setTagSource(null);
+      setTagError("");
+      setFieldErrors(data.issues ?? []);
+      setAssistResult({ filled: data.filled ?? [], issues: data.issues ?? [] });
+    } catch (e) {
+      setAssistError(e instanceof Error ? e.message : "Unable to read that goal right now.");
+    } finally {
+      setAssistBusy(false);
+    }
   }
 
   async function sendRequest(e: FormEvent) {
@@ -1053,6 +1745,21 @@ export default function PartnersClient({ user }: { user: User }) {
                 <Chip tone="brand">Step 1</Chip>
               </div>
 
+              <div className="mt-5">
+                <GoalAssistant
+                  text={assistText}
+                  onText={(value) => {
+                    setAssistText(value);
+                    setAssistError("");
+                  }}
+                  busy={assistBusy}
+                  error={assistError}
+                  result={assistResult}
+                  onSubmit={fillFromText}
+                  onDismiss={() => setAssistResult(null)}
+                />
+              </div>
+
               <form onSubmit={save} className="mt-5 space-y-6">
                 {/* 1 — Category */}
                 <div className="space-y-3">
@@ -1212,6 +1919,18 @@ export default function PartnersClient({ user }: { user: User }) {
                           error={errorFor("topic")}
                         />
                       </div>
+                      {(form.mode ?? "course") === "course" && (
+                        <TopicTagsPanel
+                          tags={form.topic_tags ?? []}
+                          source={tagSource}
+                          busy={tagBusy}
+                          error={tagError}
+                          canSuggest={Boolean(form.topic?.trim())}
+                          onSuggest={suggestTags}
+                          onRemove={removeTag}
+                          onAdd={addTag}
+                        />
+                      )}
                       {form.mode === "assignment" && (
                         <div className="grid gap-4 sm:grid-cols-2">
                           <label className={labelClass}>
@@ -1516,6 +2235,30 @@ export default function PartnersClient({ user }: { user: User }) {
                       </div>
                     )}
 
+                    {selectedGoal?.mode === "course" &&
+                      (selectedGoal.topic_tags?.length ?? 0) > 0 && (
+                        <div
+                          className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border px-3 py-2.5"
+                          style={{
+                            backgroundColor: "var(--bg-card-inner)",
+                            borderColor: "var(--border-card)",
+                          }}
+                        >
+                          <span
+                            className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <Icon d={icons.tag} size={12} />
+                            Topic tags
+                          </span>
+                          {selectedGoal.topic_tags!.map((tag) => (
+                            <Chip key={tag} tone="brand">
+                              #{tag}
+                            </Chip>
+                          ))}
+                        </div>
+                      )}
+
                     <div className="mt-4 flex flex-wrap gap-3">
                       <button
                         disabled={
@@ -1635,6 +2378,8 @@ export default function PartnersClient({ user }: { user: User }) {
                     {selectedGoal.category === "skill_practice"
                       ? "skill or language 25% · availability 50% · location 25%."
                       : `${selectedGoal.category === "exam_prep" ? "exam subject" : "topic"} 40% · availability 35% · location 25%.`}
+                    {selectedGoal.mode === "course" &&
+                      " An exact topic scores 100 on topic; a related topic sharing AI tags scores 40–95 by tag overlap."}
                     {(selectedGoal.category === "exam_prep" ||
                       selectedGoal.mode === "assignment") &&
                       " Deadline urgency: ≤2 days ×1.2; ≤7 days ×1.1; otherwise ×1.0. Final scores may exceed 100."}
@@ -1705,6 +2450,41 @@ export default function PartnersClient({ user }: { user: User }) {
                                   ? `Skill / language practice · ${m.subject_or_skill} · ${m.proficiency_level}`
                                   : `${m.course_code} · ${m.topic}${m.assignment_id ? ` · ${m.assignment_id}` : ""}`}
                             </p>
+                            {selectedGoal?.mode === "course" && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                {m.topic_match === "related" ? (
+                                  <>
+                                    <Chip tone="brand">
+                                      <Icon d={icons.sparkle} size={11} />
+                                      Related topic
+                                    </Chip>
+                                    <span
+                                      className="text-[11px]"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      shared:
+                                    </span>
+                                    {m.shared_tags.map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                                        style={{
+                                          backgroundColor: "var(--bg-row)",
+                                          color: "var(--text-sub)",
+                                        }}
+                                      >
+                                        #{tag}
+                                      </span>
+                                    ))}
+                                  </>
+                                ) : (
+                                  <Chip tone="success">
+                                    <Icon d={icons.check} size={11} />
+                                    Exact topic
+                                  </Chip>
+                                )}
+                              </div>
+                            )}
                             <div
                               className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
                               style={{ color: "var(--text-muted)" }}
@@ -1944,6 +2724,15 @@ export default function PartnersClient({ user }: { user: User }) {
                   {connectError}
                 </p>
               )}
+
+              <SmartConnectPanel
+                busy={draftBusy}
+                error={draftError}
+                info={draftInfo}
+                activeStart={connectForm.proposed_start}
+                onDraft={draftRequest}
+                onPick={pickWindow}
+              />
 
               <form onSubmit={sendRequest} className="mt-5 space-y-4">
                 <label className={labelClass}>

@@ -51,6 +51,7 @@
   --brand-fg: #ffffff;
   --brand-soft-bg: rgba(13, 148, 136, 0.1);
   --brand-soft-border: rgba(13, 148, 136, 0.32);
+  --bg-hover: rgba(13, 148, 136, 0.08);
 }
 
 /* ── Dark theme tokens ──────────────────────────────── */
@@ -101,6 +102,7 @@
   --brand-fg: #04201d;
   --brand-soft-bg: rgba(45, 212, 191, 0.12);
   --brand-soft-border: rgba(45, 212, 191, 0.3);
+  --bg-hover: rgba(45, 212, 191, 0.1);
 }
 
 /* ── Base ───────────────────────────────────────────── */
