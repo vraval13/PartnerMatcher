@@ -5,6 +5,7 @@ import {
   type MatchingCategory,
   type ProficiencyLevel,
 } from "./information";
+import { topicSimilarity } from "./topic-tags";
 
 export type Slot = {
   weekday: number;
@@ -22,6 +23,8 @@ export type GoalInput = {
   institution: string | null;
   course_code: string | null;
   topic: string | null;
+  /** Normalized concept tags for course-topic goals (AI or keyword generated). */
+  topic_tags?: string[];
   assignment_id: string | null;
   due_date: string | null;
   exam_date?: string | null;
@@ -94,7 +97,21 @@ function hasCompatibleScope(query: GoalInput, candidate: GoalInput) {
 
   return query.mode === "assignment"
     ? candidate.assignment_id === query.assignment_id
-    : normalized(candidate.topic) === normalized(query.topic);
+    : topicMatch(query, candidate) !== null;
+}
+
+/**
+ * Course-topic relationship between two goals in the same course:
+ * "exact" when the normalized topics are equal, "related" when they share at
+ * least one topic tag, otherwise null (not compatible).
+ */
+export function topicMatch(query: GoalInput, candidate: GoalInput) {
+  if (normalized(candidate.topic) === normalized(query.topic))
+    return { kind: "exact" as const, score: 100, shared_tags: [] as string[] };
+  const { score, shared } = topicSimilarity(query.topic_tags, candidate.topic_tags);
+  if (!shared.length) return null;
+  // Related topics score 40–95 by tag overlap, so an exact topic always ranks higher.
+  return { kind: "related" as const, score: Math.round(40 + 55 * score), shared_tags: shared };
 }
 function text(value: unknown, name: string, max: number, required = true): string {
   if (typeof value !== "string" || value.length > max || (required && !value.trim()))
@@ -372,9 +389,12 @@ export function rankCandidates(
       const overlap = duration(common);
       if (!overlap) return [];
       // Candidate eligibility already guarantees an exact course topic, assignment,
-      // exam subject, or practice skill/language match. US-07 gives recurring
-      // availability 50%; the remaining practice score preserves location at 25%.
-      const topic = 100;
+      // exam subject, or practice skill/language match — or, for course topics,
+      // a related topic sharing AI tags, which scores by tag overlap. US-07 gives
+      // recurring availability 50%; the remaining practice score preserves location at 25%.
+      const courseTopic =
+        query.mode === "course" && !exam && !practice ? topicMatch(query, candidate) : null;
+      const topic = courseTopic?.score ?? 100;
       const availability = Math.min(100, (100 * overlap) / duration(querySlots));
       const location =
         query.location_preference === "either" || candidate.location_preference === "either"
@@ -415,6 +435,9 @@ export function rankCandidates(
           proficiency_level: candidate.proficiency_level,
           course_code: candidate.course_code,
           topic: exam || practice ? (candidate.subject_or_skill ?? null) : candidate.topic,
+          topic_tags: courseTopic ? (candidate.topic_tags ?? []) : [],
+          topic_match: courseTopic?.kind ?? ("exact" as const),
+          shared_tags: courseTopic?.shared_tags ?? [],
           exam_date: candidate.exam_date ?? null,
           assignment_id: candidate.assignment_id,
           due_date: candidate.due_date,

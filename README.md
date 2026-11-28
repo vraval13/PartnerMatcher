@@ -30,6 +30,7 @@ Configure the team's Supabase URL and publishable key in `.env.local`, then open
 >
 > - Never commit `.env.local` or any `.env*` file
 > - Never place `SUPABASE_SERVICE_ROLE_KEY` in a `NEXT_PUBLIC_` variable
+> - `ANTHROPIC_API_KEY` (optional, enables AI topic tags) is server-only — never place it in a `NEXT_PUBLIC_` variable
 > - OAuth providers and email confirmation are configured in Supabase Authentication, not by a frontend flag
 > - `docs/sql/` is gitignored — it contains the full schema with sensitive structure
 
@@ -91,6 +92,8 @@ PartnerMatcher/
 │   │   ├── engine.ts               # rankCandidates(), scoring, urgency multiplier
 │   │   ├── http.ts                 # POST /api/v1/matches handler
 │   │   ├── information.ts          # Goal validation, field schemas
+│   │   ├── topic-tags.ts           # AI topic tags: sanitize, keyword fallback, similarity (client-safe)
+│   │   ├── topic-tagger.ts         # Server-only Claude tagger with keyword fallback
 │   │   └── status.ts               # Pause/resume matching status
 │   ├── connections/
 │   │   └── http.ts                 # US-08/09/10/11/12/13: eligibility check, duplicate prevention, request handler
@@ -116,7 +119,8 @@ PartnerMatcher/
 │   ├── connections-duplicate.test.ts # US-09: duplicate pending request prevention
 │   ├── connections-sent.test.ts    # US-10: view sent connection requests
 │   ├── connections-cancel.test.ts  # US-12: cancel sent connection request
-│   └── connections-respond.test.ts # US-13: accept/decline received request
+│   ├── connections-respond.test.ts # US-13: accept/decline received request
+│   └── topic-tags.test.ts          # AI topic tags: generation, fallback, related-topic matching
 ├── .github/workflows/
 │   ├── ci.yaml                     # Format → lint → build → typecheck on every push/PR
 │   └── merge-check.yaml            # Same checks after merging main (PR gate)
@@ -226,8 +230,9 @@ Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. Th
 | `tests/connections-sent.test.ts`        | US-10        | GET /api/v1/connections/sent: each request includes recipient, topic, proposed time, date, and status; results scoped to the signed-in sender only (isolation verified across two different users); results ordered newest-first; every status shown, not just pending; empty list returns `[]` not an error; DB error returns 503        | 10    |
 | `tests/connections-cancel.test.ts`      | US-12        | PATCH /api/v1/connections/[id]: cancel own sent request; 401 unauthenticated; 404 not found; 403 cancel another user's request; 409 already-terminal status                                                                                                                                                                               | 21    |
 | `tests/connections-respond.test.ts`     | US-13        | PATCH /api/v1/connections/[id] accept/decline: accept updates status to accepted; decline updates to rejected; 401 unauthenticated; 403 cannot respond to own request; 404 not found; 409 already responded                                                                                                                               | 14    |
+| `tests/topic-tags.test.ts`              | AI tags      | Tag sanitizing, keyword fallback, Dice similarity; Claude tagger failure/refusal/junk falls back to keywords; save sends tags in RPC payload; reviewed tags re-sanitized; preview endpoint 401/422/429/200; related vs exact ranking; tags never cross courses; `or()` search filter; connection eligibility via shared tag               | 25    |
 
-**Total: 225 passing tests.** All tests cover at least one error, edge, or permission case as required by the definition of done.
+**Total: 250 passing tests.** All tests cover at least one error, edge, or permission case as required by the definition of done.
 
 ---
 
@@ -235,12 +240,13 @@ Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. Th
 
 Apply migrations once to the team Supabase project via the SQL Editor or reviewed CLI workflow. Do not replay a manually applied migration.
 
-| Migration file                                            | Applied    | What it does                                                                                                                                                                  |
-| --------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `20261101014529_course_assignment_matching.sql`           | 2026-10-31 | Creates matching tables, RLS policies, atomic goal-creation RPC                                                                                                               |
-| `20261101020059_onboarding_course_insert.sql`             | 2026-10-31 | Adds authenticated INSERT permission for course catalog entries; duplicate retries reuse existing IDs                                                                         |
-| `20261111000000_us08_connection_requests.sql`             | 2026-11-11 | Extends `connections` with `session_topic`, `proposed_start`, `proposed_end`; adds end-after-start check constraint                                                           |
-| `20261125000000_us09_duplicate_connection_prevention.sql` | 2026-11-25 | Adds `goal_id`/`candidate_goal_id` to `connections`; replaces blanket `UNIQUE (requester_id, receiver_id)` with a partial unique index scoped to pending requests per session |
+| Migration file                                            | Applied    | What it does                                                                                                                                                                        |
+| --------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261101014529_course_assignment_matching.sql`           | 2026-10-31 | Creates matching tables, RLS policies, atomic goal-creation RPC                                                                                                                     |
+| `20261101020059_onboarding_course_insert.sql`             | 2026-10-31 | Adds authenticated INSERT permission for course catalog entries; duplicate retries reuse existing IDs                                                                               |
+| `20261111000000_us08_connection_requests.sql`             | 2026-11-11 | Extends `connections` with `session_topic`, `proposed_start`, `proposed_end`; adds end-after-start check constraint                                                                 |
+| `20261125000000_us09_duplicate_connection_prevention.sql` | 2026-11-25 | Adds `goal_id`/`candidate_goal_id` to `connections`; replaces blanket `UNIQUE (requester_id, receiver_id)` with a partial unique index scoped to pending requests per session       |
+| `20261126000000_ai_topic_tags.sql`                        | pending    | Adds `matching_goals.topic_tags` (≤8 kebab-case tags, GIN index) with keyword backfill for course goals; `create_matching_goal` stores tags; pause check accepts shared-tag matches |
 
 **Candidate capacity:** supports 999 eligible goals; requests 1 000 to detect overflow, matching the default Supabase Data API row cap. Lower project caps require lowering both application limits.
 
@@ -412,6 +418,19 @@ This page previously used no CSS-variable theming (plain borders, transparent ba
 - `sendConnectionRequest()` in `lib/connections/http.ts` now runs an explicit pre-insert check for an identical pending request and returns `409 DUPLICATE_REQUEST` with a clear message; a Postgres `23505` unique-violation on INSERT (a concurrent race past that check) falls back to the same response.
 - `getSentRequests()` (US-10, `GET /api/v1/connections/sent`) already shipped behind US-11's "sent" tab but had no dedicated tests or story attribution; it is now explicitly documented against US-10's own acceptance criteria, including an isolation test proving one student never sees another student's sent requests — not just that a `requester_id` filter is present.
 - 9 new tests: `connections-duplicate.test.ts`. 10 tests extracted/strengthened into a dedicated `connections-sent.test.ts` (moved out of `connections-cancel.test.ts`, which had carried them mislabeled as "US-12") — total now **225 tests**.
+
+### Sprint 5b — AI Topic Tags
+
+**Version 0.9.0**
+
+Course-topic goals are now tagged with normalized concept tags, so classmates who describe the same material differently ("Graph algorithms – BFS/DFS" vs "Graph traversal") still match.
+
+- **Tag generation** — on save (or on demand via **Suggest tags** on `/partners`), Claude (`claude-opus-5-5`, low effort, JSON-schema output, server-side model fallbacks enabled) returns 3–6 kebab-case tags. Only the topic and course code are sent — no names or personal data. Any failure (no API key, timeout, refusal, malformed output) falls back to deterministic keyword tags, so saving never depends on the AI.
+- **Review before saving** — tags appear as removable chips with a source badge (Suggested by Claude / Keyword fallback / Edited by you); students can add their own. Client-sent tags are re-sanitized server-side.
+- **Related-topic matching** — same institution and course, plus exact topic **or** at least one shared tag. Exact topics score 100 on the topic component; related topics score 40–95 by tag overlap (Dice coefficient), so exact matches always rank first. Match cards show an **Exact topic** or **Related topic** badge with the shared tags.
+- **Consistent eligibility** — connection requests and the paused-status check accept the same shared-tag rule as search.
+- **New API** — `POST /api/v1/matching-goals/topic-tags` (auth required, per-user rate limit 12/min, `private, no-store`).
+- Migration `20261126000000_ai_topic_tags.sql`; 25 new tests in `topic-tags.test.ts` plus real-Postgres migration checks in `matching-database.test.ts` — total now **250 tests**.
 
 ---
 

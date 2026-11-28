@@ -10,10 +10,12 @@ import {
   type Slot,
 } from "./engine";
 import { MatchingInformationError } from "./information";
+import { createRateLimiter, postgrestQuote, sanitizeTags, type TagSource } from "./topic-tags";
+import { generateTopicTags, type TopicTagger } from "./topic-tagger";
 
 export type DBGoal = Omit<Goal, "availability"> & { matching_availability: Slot[] };
 export const matchingGoalSelection =
-  "id,user_id,information_version,category,subject_or_skill,proficiency_level,exam_date,prep_start,prep_end,mode,display_name,institution,course_code,topic,assignment_id,due_date,timezone,location_preference,location,is_listed,archived_at,matching_availability(weekday,start_time,end_time,timezone)";
+  "id,user_id,information_version,category,subject_or_skill,proficiency_level,exam_date,prep_start,prep_end,mode,display_name,institution,course_code,topic,topic_tags,assignment_id,due_date,timezone,location_preference,location,is_listed,archived_at,matching_availability(weekday,start_time,end_time,timezone)";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function goal(row: DBGoal): Goal {
   const { matching_availability, ...fields } = row;
@@ -23,6 +25,7 @@ export function goal(row: DBGoal): Goal {
     category: fields.category ?? null,
     subject_or_skill: fields.subject_or_skill ?? null,
     proficiency_level: fields.proficiency_level ?? null,
+    topic_tags: fields.topic_tags ?? [],
     availability: matching_availability.map((s) => ({
       ...s,
       start_time: s.start_time.slice(0, 5),
@@ -79,7 +82,12 @@ export async function listGoals(db: SupabaseClient) {
     return failure(error);
   }
 }
-export async function saveGoal(db: SupabaseClient, request: Request, now = new Date()) {
+export async function saveGoal(
+  db: SupabaseClient,
+  request: Request,
+  now = new Date(),
+  tagger?: TopicTagger | null
+) {
   try {
     const id = await userId(db);
     if (!id) return reply({ error: "Sign in to save a matching goal." }, 401);
@@ -90,11 +98,27 @@ export async function saveGoal(db: SupabaseClient, request: Request, now = new D
         : body,
       now
     );
+    // Course-topic goals carry concept tags. Tags the student reviewed in the
+    // form are re-sanitized here (never trusted as-is); otherwise they are
+    // generated server-side by Claude, falling back to keyword tags.
+    let topic_tags: string[] = [];
+    let tag_source: TagSource | "reviewed" | null = null;
+    if (input.mode === "course" && input.topic) {
+      const reviewed = sanitizeTags((body as Record<string, unknown> | null)?.topic_tags);
+      if (reviewed.length) {
+        topic_tags = reviewed;
+        tag_source = "reviewed";
+      } else {
+        const generated = await generateTopicTags(input.topic, input.course_code, tagger);
+        topic_tags = generated.tags;
+        tag_source = generated.source;
+      }
+    }
     const { data, error } = await db.rpc("create_matching_goal", {
-      payload: input,
+      payload: { ...input, topic_tags },
     });
     if (error) throw error;
-    return reply({ id: data }, 201);
+    return reply({ id: data, topic_tags, tag_source }, 201);
   } catch (error) {
     return failure(error);
   }
@@ -165,7 +189,12 @@ export async function findMatches(db: SupabaseClient, request: Request, now = ne
       fetch =
         query.mode === "assignment"
           ? fetch.eq("assignment_id", query.assignment_id!)
-          : fetch.eq("topic_key", normalized(query.topic));
+          : query.topic_tags?.length
+            ? // Exact topic OR any shared AI topic tag (tags are [a-z0-9-] only).
+              fetch.or(
+                `topic_key.eq.${postgrestQuote(normalized(query.topic))},topic_tags.ov.{${query.topic_tags.join(",")}}`
+              )
+            : fetch.eq("topic_key", normalized(query.topic));
     }
     // Fetch one over the supported cap; never silently rank an incomplete candidate set.
     const { data, error } = await fetch.order("id").limit(1000);
@@ -268,5 +297,62 @@ export async function previewPartner(
     return error instanceof ValidationError || error instanceof MatchingInformationError
       ? unavailable()
       : failure(error);
+  }
+}
+
+const tagPreviewLimiter = createRateLimiter(12, 60_000);
+
+/**
+ * POST /api/v1/matching-goals/topic-tags — preview the tags a course topic
+ * would get, so the student can review them before saving. Sends only the
+ * topic and course code to the tagger.
+ */
+export async function suggestTopicTags(
+  db: SupabaseClient,
+  request: Request,
+  tagger?: TopicTagger | null,
+  allow: (key: string) => boolean = tagPreviewLimiter
+) {
+  try {
+    const id = await userId(db);
+    if (!id) return reply({ error: "Sign in to suggest topic tags." }, 401);
+    const body: unknown = await request.json();
+    const v =
+      body && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    const topic = typeof v.topic === "string" ? v.topic.trim() : "";
+    const courseCode = typeof v.course_code === "string" ? v.course_code.trim() : "";
+    const field_errors = [
+      ...(!topic || topic.length > 200
+        ? [
+            {
+              field: "topic",
+              code: "INVALID_VALUE",
+              message: "Enter a course topic (up to 200 characters).",
+            },
+          ]
+        : []),
+      ...(courseCode.length > 40
+        ? [
+            {
+              field: "course_code",
+              code: "INVALID_VALUE",
+              message: "Course code must be 40 characters or fewer.",
+            },
+          ]
+        : []),
+    ];
+    if (field_errors.length)
+      return reply({ error: field_errors[0].message, code: "INVALID_TOPIC", field_errors }, 422);
+    if (!allow(id))
+      return reply(
+        { error: "Too many tag suggestions. Wait a minute and try again.", code: "RATE_LIMITED" },
+        429
+      );
+    const result = await generateTopicTags(topic, courseCode || null, tagger);
+    return reply(result);
+  } catch (error) {
+    return failure(error);
   }
 }

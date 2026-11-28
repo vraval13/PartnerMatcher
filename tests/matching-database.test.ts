@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
+import { keywordTags } from "../lib/matching/topic-tags";
 const alice = "11111111-1111-4111-8111-111111111111",
   bob = "22222222-2222-4222-8222-222222222222";
 const payload = {
@@ -356,6 +357,93 @@ test("migration: actual Postgres constraints, transaction rollback and RLS permi
       1,
       "Resuming restores listed-goal discovery"
     );
+    // ── AI topic tags migration ──────────────────────────────────────────────
+    const coursePayload = {
+      ...payload,
+      mode: "course",
+      assignment_id: null,
+      due_date: null,
+      is_listed: true,
+    };
+    await db.exec(`set request.jwt.claim.sub='${alice}';`);
+    const preTagGoal = await create({
+      ...coursePayload,
+      topic: "Intro to Graph Algorithms: BFS & DFS",
+    });
+    await db.exec("reset role");
+    const tagMigration = readdirSync("supabase/migrations").find((f) =>
+      f.endsWith("_ai_topic_tags.sql")
+    )!;
+    await db.exec(readFileSync(`supabase/migrations/${tagMigration}`, "utf8"));
+    await db.exec(`set role authenticated; set request.jwt.claim.sub='${alice}';`);
+    const tagsOf = async (goalId: string) =>
+      (
+        await db.query<{ topic_tags: string[] }>(
+          "select topic_tags from public.matching_goals where id=$1",
+          [goalId]
+        )
+      ).rows[0].topic_tags;
+    assert.deepEqual(
+      await tagsOf(preTagGoal),
+      keywordTags("Intro to Graph Algorithms: BFS & DFS"),
+      "Backfill gives existing course goals the same keyword tags as the TypeScript fallback"
+    );
+    assert.deepEqual(await tagsOf(own), [], "Assignment goals are not backfilled");
+    const aliceTagged = await create({
+      ...coursePayload,
+      topic: "BFS and DFS",
+      topic_tags: ["graph-traversal", "bfs", "dfs"],
+    });
+    assert.deepEqual(await tagsOf(aliceTagged), ["graph-traversal", "bfs", "dfs"]);
+    const assignmentWithTags = await create({ ...payload, topic_tags: ["graph-traversal"] });
+    assert.deepEqual(await tagsOf(assignmentWithTags), [], "Only course-topic goals store tags");
+    await assert.rejects(
+      create({ ...coursePayload, topic: "Bad", topic_tags: ["Not A Valid Tag!"] }),
+      "Tag shape is enforced by the check constraint"
+    );
+    await assert.rejects(
+      create({
+        ...coursePayload,
+        topic: "Too many",
+        topic_tags: ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"],
+      }),
+      "At most 8 tags"
+    );
+    await db.query("update public.profiles set matching_paused=true where user_id=$1", [alice]);
+    await db.exec(`set request.jwt.claim.sub='${bob}';`);
+    const bobRelated = await create({
+      ...coursePayload,
+      display_name: "Bob",
+      topic: "Graph traversal",
+      topic_tags: ["graph-traversal", "shortest-paths"],
+    });
+    const bobUnrelated = await create({
+      ...coursePayload,
+      display_name: "Bob",
+      topic: "Dynamic programming",
+      topic_tags: ["dynamic-programming"],
+    });
+    const pausedFor = async (search: string, candidate: string) =>
+      (
+        await db.query<{ paused: boolean }>(
+          "select public.matching_goal_is_paused($1,$2) as paused",
+          [search, candidate]
+        )
+      ).rows[0].paused;
+    assert.equal(
+      await pausedFor(bobRelated, aliceTagged),
+      true,
+      "A related-topic candidate (shared tag) can reveal its paused state"
+    );
+    assert.equal(
+      await pausedFor(bobUnrelated, aliceTagged),
+      false,
+      "An unrelated topic with no shared tags never reveals pause state"
+    );
+    await db.exec(`set request.jwt.claim.sub='${alice}';`);
+    await db.query("update public.profiles set matching_paused=false where user_id=$1", [alice]);
+    await db.exec(`set request.jwt.claim.sub='${bob}';`);
+
     await db.exec(`set role anon; set request.jwt.claim.sub='';`);
     await assert.rejects(db.query("select * from public.matching_goals"));
     await assert.rejects(

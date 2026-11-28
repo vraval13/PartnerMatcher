@@ -225,7 +225,207 @@ const icons = {
       <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
     </>
   ),
+  sparkle: (
+    <>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" />
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z" />
+      <circle cx="7.5" cy="7.5" r="1.5" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+      <path d="M21 3v5h-5M3 21v-5h5" />
+    </>
+  ),
 };
+
+/* -------------------------------------------------------------------------- */
+/*  AI topic tags                                                             */
+/* -------------------------------------------------------------------------- */
+
+type TagSourceLabel = "ai" | "keyword" | "custom" | null;
+
+function TopicTagsPanel({
+  tags,
+  source,
+  busy,
+  error,
+  canSuggest,
+  onSuggest,
+  onRemove,
+  onAdd,
+}: {
+  tags: string[];
+  source: TagSourceLabel;
+  busy: boolean;
+  error: string;
+  canSuggest: boolean;
+  onSuggest: () => void;
+  onRemove: (tag: string) => void;
+  onAdd: (tag: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const hasTags = tags.length > 0;
+  const sourceBadge =
+    source === "ai"
+      ? { label: "Suggested by Claude", tone: "brand" as const }
+      : source === "keyword"
+        ? { label: "Keyword fallback", tone: "neutral" as const }
+        : source === "custom"
+          ? { label: "Edited by you", tone: "neutral" as const }
+          : null;
+
+  function submitDraft() {
+    const value = draft.trim();
+    if (!value) return;
+    onAdd(value);
+    setDraft("");
+  }
+
+  return (
+    <div
+      className="rounded-xl border p-4"
+      style={{
+        borderColor: "var(--brand-soft-border)",
+        background:
+          "linear-gradient(135deg, var(--brand-soft-bg) 0%, transparent 70%), var(--bg-card)",
+      }}
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{ backgroundColor: "var(--brand-soft-bg)", color: "var(--brand-strong)" }}
+          >
+            <Icon d={icons.sparkle} size={16} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+                AI topic tags
+              </p>
+              {sourceBadge && hasTags && <Chip tone={sourceBadge.tone}>{sourceBadge.label}</Chip>}
+            </div>
+            <p className="mt-0.5 text-xs leading-5" style={{ color: "var(--text-muted)" }}>
+              Classmates who describe the same material differently can still match with you through
+              shared tags.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onSuggest}
+          disabled={!canSuggest || busy}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--brand-soft-border)",
+            color: "var(--brand-strong)",
+          }}
+        >
+          {busy ? <Spinner /> : <Icon d={hasTags ? icons.refresh : icons.sparkle} size={13} />}
+          {busy ? "Analyzing topic…" : hasTags ? "Regenerate" : "Suggest tags"}
+        </button>
+      </div>
+
+      {busy && !hasTags && (
+        <div className="mt-4 flex flex-wrap gap-2" aria-hidden="true">
+          {[64, 88, 52, 76].map((w) => (
+            <span
+              key={w}
+              className="h-6 animate-pulse rounded-full"
+              style={{ width: w, backgroundColor: "var(--bg-row)" }}
+            />
+          ))}
+        </div>
+      )}
+
+      {hasTags && (
+        <ul className="mt-4 flex flex-wrap gap-2" aria-label="Topic tags">
+          {tags.map((tag) => (
+            <li key={tag}>
+              <span
+                className="inline-flex items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-xs font-medium"
+                style={{
+                  backgroundColor: "var(--brand-soft-bg)",
+                  color: "var(--brand-strong)",
+                  borderColor: "var(--brand-soft-border)",
+                }}
+              >
+                <span className="opacity-60">#</span>
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => onRemove(tag)}
+                  className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full transition hover:bg-black/10 dark:hover:bg-white/10"
+                  aria-label={`Remove tag ${tag}`}
+                >
+                  <Icon d={icons.close} size={10} />
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {hasTags && tags.length < 8 && (
+        <div className="mt-3 flex items-center gap-2">
+          <input
+            value={draft}
+            maxLength={40}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submitDraft();
+              }
+            }}
+            placeholder="Add a tag, e.g. dynamic-programming"
+            aria-label="Add a topic tag"
+            className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs outline-none transition focus:ring-2"
+            style={{
+              backgroundColor: "var(--bg-card-inner)",
+              borderColor: "var(--border-card)",
+              color: "var(--text-heading)",
+            }}
+          />
+          <button
+            type="button"
+            onClick={submitDraft}
+            disabled={!draft.trim()}
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-40"
+            style={{ color: "var(--brand)" }}
+          >
+            <Icon d={icons.plus} size={12} />
+            Add
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 text-xs" style={{ color: "#dc2626" }} role="alert">
+          {error}
+        </p>
+      )}
+
+      <p className="mt-3 text-[11px] leading-4" style={{ color: "var(--text-muted)" }}>
+        {hasTags
+          ? "Review the tags, then save. Only your topic and course code are sent for analysis."
+          : canSuggest
+            ? "Optional — if you skip this, tags are generated automatically when you save."
+            : "Enter a course topic to get tag suggestions."}
+      </p>
+    </div>
+  );
+}
 
 /* -------------------------------------------------------------------------- */
 /*  Small presentational components                                            */
@@ -582,6 +782,9 @@ export default function PartnersClient({ user }: { user: User }) {
   const [notice, setNotice] = useState<Notice>(null);
   const [fieldErrors, setFieldErrors] = useState<MatchingFieldError[]>([]);
   const [busy, setBusy] = useState(false);
+  const [tagSource, setTagSource] = useState<TagSourceLabel>(null);
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState("");
   const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [paused, setPaused] = useState(false);
@@ -662,7 +865,57 @@ export default function PartnersClient({ user }: { user: User }) {
   /* -------------------------------- Handlers -------------------------------- */
 
   function change<K extends keyof GoalInput>(key: K, value: GoalInput[K]) {
-    setForm((f) => ({ ...f, [key]: value }));
+    // Tags describe one specific topic; editing the topic or course makes them stale.
+    const staleTags = key === "topic" || key === "course_code";
+    setForm((f) => ({ ...f, [key]: value, ...(staleTags ? { topic_tags: [] } : {}) }));
+    if (staleTags) {
+      setTagSource(null);
+      setTagError("");
+    }
+  }
+
+  async function suggestTags() {
+    const topic = form.topic?.trim();
+    if (!topic) return;
+    setTagBusy(true);
+    setTagError("");
+    try {
+      const data = await api("/api/v1/matching-goals/topic-tags", {
+        method: "POST",
+        body: JSON.stringify({ topic, course_code: form.course_code ?? "" }),
+      });
+      setForm((f) => ({ ...f, topic_tags: data.tags }));
+      setTagSource(data.source);
+      if (!data.tags.length)
+        setTagError("No tags found for this topic. Try a more specific topic.");
+    } catch (e) {
+      setTagError(e instanceof Error ? e.message : "Unable to suggest tags right now.");
+    } finally {
+      setTagBusy(false);
+    }
+  }
+
+  function removeTag(tag: string) {
+    setForm((f) => ({ ...f, topic_tags: (f.topic_tags ?? []).filter((t) => t !== tag) }));
+    setTagSource("custom");
+  }
+
+  function addTag(raw: string) {
+    const tag = raw
+      .toLowerCase()
+      .replace(/c\+\+/g, "cpp")
+      .replace(/c#/g, "csharp")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40);
+    if (!tag) return;
+    setForm((f) => {
+      const current = f.topic_tags ?? [];
+      return current.includes(tag) || current.length >= 8
+        ? f
+        : { ...f, topic_tags: [...current, tag] };
+    });
+    setTagSource("custom");
   }
 
   function slot(index: number, patch: Partial<Slot>) {
@@ -716,7 +969,14 @@ export default function PartnersClient({ user }: { user: User }) {
       setSelected(saved.id);
       setMatches(null);
       setSearchMessage("");
-      showSuccess("Goal saved. Select Find partners to search.");
+      const tagCount = Array.isArray(saved.topic_tags) ? saved.topic_tags.length : 0;
+      showSuccess(
+        tagCount
+          ? `Goal saved with ${tagCount} topic ${tagCount === 1 ? "tag" : "tags"}. Select Find partners to search.`
+          : "Goal saved. Select Find partners to search."
+      );
+      setForm((f) => ({ ...f, topic_tags: [] }));
+      setTagSource(null);
     } catch (e) {
       if (e instanceof ApiError) setFieldErrors(e.fieldErrors);
       showError(e instanceof Error ? e.message : "Unable to save.");
@@ -1212,6 +1472,18 @@ export default function PartnersClient({ user }: { user: User }) {
                           error={errorFor("topic")}
                         />
                       </div>
+                      {(form.mode ?? "course") === "course" && (
+                        <TopicTagsPanel
+                          tags={form.topic_tags ?? []}
+                          source={tagSource}
+                          busy={tagBusy}
+                          error={tagError}
+                          canSuggest={Boolean(form.topic?.trim())}
+                          onSuggest={suggestTags}
+                          onRemove={removeTag}
+                          onAdd={addTag}
+                        />
+                      )}
                       {form.mode === "assignment" && (
                         <div className="grid gap-4 sm:grid-cols-2">
                           <label className={labelClass}>
@@ -1516,6 +1788,30 @@ export default function PartnersClient({ user }: { user: User }) {
                       </div>
                     )}
 
+                    {selectedGoal?.mode === "course" &&
+                      (selectedGoal.topic_tags?.length ?? 0) > 0 && (
+                        <div
+                          className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border px-3 py-2.5"
+                          style={{
+                            backgroundColor: "var(--bg-card-inner)",
+                            borderColor: "var(--border-card)",
+                          }}
+                        >
+                          <span
+                            className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <Icon d={icons.tag} size={12} />
+                            Topic tags
+                          </span>
+                          {selectedGoal.topic_tags!.map((tag) => (
+                            <Chip key={tag} tone="brand">
+                              #{tag}
+                            </Chip>
+                          ))}
+                        </div>
+                      )}
+
                     <div className="mt-4 flex flex-wrap gap-3">
                       <button
                         disabled={
@@ -1635,6 +1931,8 @@ export default function PartnersClient({ user }: { user: User }) {
                     {selectedGoal.category === "skill_practice"
                       ? "skill or language 25% · availability 50% · location 25%."
                       : `${selectedGoal.category === "exam_prep" ? "exam subject" : "topic"} 40% · availability 35% · location 25%.`}
+                    {selectedGoal.mode === "course" &&
+                      " An exact topic scores 100 on topic; a related topic sharing AI tags scores 40–95 by tag overlap."}
                     {(selectedGoal.category === "exam_prep" ||
                       selectedGoal.mode === "assignment") &&
                       " Deadline urgency: ≤2 days ×1.2; ≤7 days ×1.1; otherwise ×1.0. Final scores may exceed 100."}
@@ -1705,6 +2003,41 @@ export default function PartnersClient({ user }: { user: User }) {
                                   ? `Skill / language practice · ${m.subject_or_skill} · ${m.proficiency_level}`
                                   : `${m.course_code} · ${m.topic}${m.assignment_id ? ` · ${m.assignment_id}` : ""}`}
                             </p>
+                            {selectedGoal?.mode === "course" && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                {m.topic_match === "related" ? (
+                                  <>
+                                    <Chip tone="brand">
+                                      <Icon d={icons.sparkle} size={11} />
+                                      Related topic
+                                    </Chip>
+                                    <span
+                                      className="text-[11px]"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      shared:
+                                    </span>
+                                    {m.shared_tags.map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                                        style={{
+                                          backgroundColor: "var(--bg-row)",
+                                          color: "var(--text-sub)",
+                                        }}
+                                      >
+                                        #{tag}
+                                      </span>
+                                    ))}
+                                  </>
+                                ) : (
+                                  <Chip tone="success">
+                                    <Icon d={icons.check} size={11} />
+                                    Exact topic
+                                  </Chip>
+                                )}
+                              </div>
+                            )}
                             <div
                               className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
                               style={{ color: "var(--text-muted)" }}

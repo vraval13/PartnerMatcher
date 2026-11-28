@@ -5,6 +5,25 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.9.0] — 2026-11-26 (AI Topic Tags)
+
+### Added
+
+- **AI topic tags** for course-topic matching goals — `lib/matching/topic-tags.ts` (sanitize, keyword fallback, Dice similarity; client-safe) and `lib/matching/topic-tagger.ts` (server-only Claude tagger: `claude-opus-5-5`, effort `low`, JSON-schema structured output, server-side model fallbacks, 8 s timeout, 1 retry)
+- **`POST /api/v1/matching-goals/topic-tags`** — preview tags before saving; 401 unauthenticated, 422 invalid topic, 429 per-user rate limit, `Cache-Control: private, no-store`
+- **Migration `20261126000000_ai_topic_tags.sql`** — `matching_goals.topic_tags text[]` (check: ≤8 tags, `^[a-z0-9][a-z0-9-]{0,39}$`), partial GIN index, keyword backfill of existing course goals; `create_matching_goal` stores tags for course-topic goals only
+- **UI** — "AI topic tags" panel under the course topic (Suggest / Regenerate, removable chips, add-your-own input, source badge, loading skeleton); tag chips on the selected saved goal; **Exact topic** / **Related topic** badges with shared tags on match cards; scoring note explains related-topic scores
+- **`tests/topic-tags.test.ts`** — 25 tests; `tests/matching-database.test.ts` now also applies the migration in PGlite (backfill parity with TypeScript, constraints, course-only storage, pause check via shared tag) — total **250 tests**
+- `ANTHROPIC_API_KEY` (optional, server-only) in `.env.example`
+
+### Changed
+
+- **Course-topic eligibility** (`engine.ts`, `findMatches`, `isEligibleCandidate`, `matching_goal_is_paused`) — exact topic **or** at least one shared tag, within the same institution and course
+- **Topic score** — exact topic 100; related topic `round(40 + 55 × Dice)` (40–95), so exact matches always rank first
+- Match results include `topic_match` (`exact` | `related`), `shared_tags`, and `topic_tags`; `POST /api/v1/matching-goals` returns `topic_tags` and `tag_source`
+
+---
+
 ## [0.8.1] — 2026-11-25 (US-10 — View Sent Connection Requests)
 
 ### Added

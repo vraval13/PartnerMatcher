@@ -141,6 +141,16 @@ Weekly recurring windows. Stored in UTC; `profiles.timezone` used for display.
 
 ---
 
+### `matching_goals.topic_tags` (AI topic tags)
+
+| Column       | Type     | Notes                                                                                                            |
+| ------------ | -------- | ---------------------------------------------------------------------------------------------------------------- |
+| `topic_tags` | `TEXT[]` | Default `'{}'`. ≤ 8 tags matching `^[a-z0-9][a-z0-9-]{0,39}$`. Only set for course-topic (`mode='course'`) goals |
+
+- Partial GIN index `matching_goals_topic_tags_search` on `topic_tags` where `mode='course' AND is_listed AND archived_at IS NULL` — serves the overlap filter used by search
+- Course-topic candidates are eligible when `topic_key` matches **or** `topic_tags` overlap (same institution and course); `matching_goal_is_paused()` applies the same rule
+- Migration `20261126000000_ai_topic_tags.sql` backfills existing course goals with keyword tags
+
 ### `connections`
 
 Partner connection requests and their lifecycle.
