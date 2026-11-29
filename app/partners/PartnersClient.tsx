@@ -1127,6 +1127,9 @@ export default function PartnersClient({ user }: { user: User }) {
   const [selected, setSelected] = useState("");
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [searchMessage, setSearchMessage] = useState("");
+  const [recurringSuggestions, setRecurringSuggestions] = useState<Record<string, number>>({});
+  const [recurringUnavailable, setRecurringUnavailable] = useState(false);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<Set<string>>(() => new Set());
 
   // Status
   const [notice, setNotice] = useState<Notice>(null);
@@ -1374,8 +1377,10 @@ export default function PartnersClient({ user }: { user: User }) {
     try {
       const data = await api("/api/v1/matches", {
         method: "POST",
-        body: JSON.stringify({ goal_id: selected }),
+        body: JSON.stringify({ goal_id: selected, include_recurring: true }),
       });
+      setRecurringSuggestions(data.recurring_suggestions ?? {});
+      setRecurringUnavailable(data.recurring_unavailable === true);
       setMatches(data.matches);
       setSearchMessage(data.message ?? "");
     } catch (e) {
@@ -2427,11 +2432,25 @@ export default function PartnersClient({ user }: { user: User }) {
                 </>
               )}
 
+              {!searching && !!matches?.length && recurringUnavailable && (
+                <p className="px-1 text-sm" style={{ color: "var(--text-muted)" }} role="status">
+                  Recurring partner suggestions could not be loaded. Select Find partners to try
+                  again.
+                </p>
+              )}
+
               <div className="space-y-4">
                 {!searching &&
                   matches?.map((m, index) => {
                     const sent = sentConnections[m.candidate_goal_id];
                     const isFavorite = favoriteGoalIds.includes(m.candidate_goal_id);
+                    const suggestionKey = `${selected}/${m.candidate_goal_id}`;
+                    const completedSessions = recurringSuggestions[m.candidate_goal_id];
+                    const showRecurring =
+                      m.category === "skill_practice" &&
+                      completedSessions >= 2 &&
+                      !paused &&
+                      !dismissedSuggestions.has(suggestionKey);
                     return (
                       <Card key={m.candidate_goal_id} className="p-5 transition hover:shadow-lg">
                         <div className="flex items-start gap-4">
@@ -2506,6 +2525,37 @@ export default function PartnersClient({ user }: { user: User }) {
                             </div>
                           </div>
                         </div>
+
+                        {showRecurring && (
+                          <div
+                            className="mt-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border p-3 text-sm"
+                            style={{
+                              backgroundColor: "var(--brand-soft-bg)",
+                              borderColor: "var(--brand-soft-border)",
+                            }}
+                          >
+                            <div>
+                              <p className="font-semibold">Keep practicing together</p>
+                              <p style={{ color: "var(--text-sub)" }}>
+                                You completed {completedSessions} {m.subject_or_skill} sessions
+                                together and still share weekly availability. Send a request if
+                                you’d like another session.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              className="font-semibold underline"
+                              aria-label={`Dismiss recurring practice suggestion for ${m.display_name}`}
+                              onClick={() =>
+                                setDismissedSuggestions((previous) =>
+                                  new Set(previous).add(suggestionKey)
+                                )
+                              }
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        )}
 
                         <div className="mt-5 grid gap-3 sm:grid-cols-3">
                           {Object.entries(m.components).map(([k, v]) => (
