@@ -207,7 +207,34 @@ export async function findMatches(db: SupabaseClient, request: Request, now = ne
         },
         422
       );
-    const matches = rankCandidates(query, (data as DBGoal[]).map(goal), now);
+    const candidateGoals = (data as DBGoal[]).map(goal);
+    const matches = rankCandidates(query, candidateGoals, now);
+    let recurringSuggestions: Record<string, number> | undefined;
+    let recurringUnavailable: boolean | undefined;
+    if (practice && body.include_recurring === true && matches.length) {
+      const history = await db.rpc("recurring_practice_partners", { p_goal_id: query.id });
+      if (history.error) {
+        // History is optional for normal practice search, including deployments
+        // that have not applied the study sessions migration yet.
+        recurringUnavailable = true;
+      } else {
+        const completedByPartner = new Map<string, number>(
+          (history.data ?? []).map((row: { partner_id: string; completed_sessions: number }) => [
+            row.partner_id,
+            row.completed_sessions,
+          ])
+        );
+        const partnerByGoal = new Map(
+          candidateGoals.map((candidate) => [candidate.id, candidate.user_id])
+        );
+        recurringSuggestions = {};
+        for (const match of matches) {
+          const count = completedByPartner.get(partnerByGoal.get(match.candidate_goal_id) ?? "");
+          if (count !== undefined && count >= 2)
+            recurringSuggestions[match.candidate_goal_id] = count;
+        }
+      }
+    }
     return reply({
       matches,
       message: matches.length
@@ -215,6 +242,8 @@ export async function findMatches(db: SupabaseClient, request: Request, now = ne
         : "No suitable match was found.",
       as_of: now.toISOString(),
       search_horizon_days: exam ? null : 14,
+      recurring_suggestions: recurringSuggestions,
+      recurring_unavailable: recurringUnavailable,
     });
   } catch (error) {
     return failure(error);

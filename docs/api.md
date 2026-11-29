@@ -381,3 +381,17 @@ Errors:
 ---
 
 _Last updated: 2026-11-01 (Sprint 4 — rewritten; no Express backend; all data access via Supabase JS SDK)._
+
+## Study sessions and recurring practice partners (US-18, US-14)
+
+Accepted requests with a start and end time create a study session. Earlier accepted requests with time windows are included when the session migration is applied.
+
+| Route                                 | Request                                             | Success                                                        | Access and errors                                                                                                                                                     |
+| ------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/me/sessions`             | Optional `limit` (1–50), `cursor`, `outcome_status` | `200` with `sessions` and `next_cursor`                        | Signed-in participants see their own session list. Invalid filters return `422`.                                                                                      |
+| `GET /api/v1/sessions/{id}`           | Session UUID                                        | `200` with `session`                                           | Signed-in participants only. Missing or inaccessible sessions return `404`.                                                                                           |
+| `POST /api/v1/sessions/{id}/outcomes` | `{ "happened": true }` or `{ "happened": false }`   | `201` with the caller’s `outcome` and updated `outcome_status` | Signed-in participants after the scheduled end. Missing or inaccessible sessions return `404`. Early or duplicate reports return `409`. Invalid answers return `422`. |
+
+Each participant can submit one report. One report sets the session to `awaiting_other`. Two positive reports set it to `completed`, two negative reports set it to `not_completed`, and disagreement sets it to `needs_verification`. Session reads include the caller’s own report and the shared status.
+
+For skill or language matching, `POST /api/v1/matches` accepts the optional `include_recurring: true` flag. The response can include `recurring_suggestions`, a map from candidate goal IDs to completed session counts. Both profiles must be active and discoverable, and suggestions are limited to current matches with shared weekly availability and at least two confirmed sessions together for the selected skill or language. If the history query fails, `recurring_unavailable: true` is returned alongside the ordinary matches.

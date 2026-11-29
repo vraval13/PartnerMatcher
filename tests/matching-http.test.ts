@@ -476,3 +476,55 @@ test("US-15 previews only matching information and rejects stale or foreign goal
     assert.equal((await previewPartner(dbClient, goalId, peer.id, now)).status, 404);
   }
 });
+
+test("US-14: recurring suggestions are limited to eligible matches with two confirmed sessions", async () => {
+  const practice = {
+    ...stored,
+    information_version: 2,
+    category: "skill_practice",
+    subject_or_skill: "Spanish",
+    proficiency_level: "intermediate",
+    mode: null,
+    institution: null,
+    course_code: null,
+    topic: null,
+  };
+  const candidates = [
+    { ...practice, id: "eligible", user_id: "prior-partner", is_listed: true },
+    { ...practice, id: "new", user_id: "one-session", is_listed: true },
+    {
+      ...practice,
+      id: "no-overlap",
+      user_id: "busy-partner",
+      is_listed: true,
+      matching_availability: practice.matching_availability.map((slot) => ({
+        ...slot,
+        weekday: 3,
+      })),
+    },
+  ];
+  const client = db((url, init) => {
+    if (url.pathname.endsWith("/rpc/recurring_practice_partners")) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { p_goal_id: goalId });
+      return [
+        { partner_id: "prior-partner", completed_sessions: 2 },
+        { partner_id: "one-session", completed_sessions: 1 },
+        { partner_id: "busy-partner", completed_sessions: 4 },
+        { partner_id: "unavailable-partner", completed_sessions: 8 },
+      ];
+    }
+    return url.searchParams.has("id") ? practice : candidates;
+  });
+  const response = await findMatches(
+    client,
+    request({ goal_id: goalId, include_recurring: true }),
+    now
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.recurring_suggestions, { eligible: 2 });
+  assert.deepEqual(
+    body.matches.map((match: { candidate_goal_id: string }) => match.candidate_goal_id),
+    ["eligible", "new"]
+  );
+});

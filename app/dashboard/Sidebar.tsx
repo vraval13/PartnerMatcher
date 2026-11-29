@@ -179,6 +179,7 @@ export function Sidebar({ user, onSignOut }: { user: User; onSignOut: () => void
     { label: "Study Partners", href: "/partners", icon: "users" },
     { label: "Availability", href: "/availability", icon: "clock" },
     { label: "Requests", href: "/requests", icon: "inbox" },
+    { label: "Study Sessions", href: "/sessions", icon: "clock" },
     { label: "Messages", href: "/messages", icon: "chat" },
     { label: "Study Buddy", href: "/assistant", icon: "sparkles" },
     { label: "My Courses", href: "/profile/courses", icon: "book" },
