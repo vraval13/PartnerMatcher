@@ -369,14 +369,16 @@ Errors:
 
 ## Environment variables
 
-| Variable                                 | Where used       | Notes                                                          |
-| ---------------------------------------- | ---------------- | -------------------------------------------------------------- |
-| `NEXT_PUBLIC_SUPABASE_URL`               | Browser + server | Project URL from Supabase dashboard                            |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`   | Browser + server | Anon/public key — safe to expose                               |
-| `SUPABASE_SERVICE_ROLE_KEY`              | Server only      | Never sent to the browser; only used by the dev register route |
-| `GEMINI_API_KEY` / `GEMINI_MODEL`        | Server only      | Optional — AI tags, Smart Connect, Study Buddy, session notes  |
-| `LIVEKIT_URL`                            | Server only      | `wss://<project>.livekit.cloud`; returned with each call token |
-| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Server only      | Sign meeting tokens; without them calls return 503             |
+| Variable                                                                            | Where used       | Notes                                                                       |
+| ----------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`                                                          | Browser + server | Project URL from Supabase dashboard                                         |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`                                              | Browser + server | Anon/public key — safe to expose                                            |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                         | Server only      | Never sent to the browser; dev register route and US-20 verification writes |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Server only      | US-20 verification emails; required in production                           |
+| `APP_URL`                                                                           | Server only      | Public base URL used in emailed verification links                          |
+| `GEMINI_API_KEY` / `GEMINI_MODEL`                                                   | Server only      | Optional — AI tags, Smart Connect, Study Buddy, session notes               |
+| `LIVEKIT_URL`                                                                       | Server only      | `wss://<project>.livekit.cloud`; returned with each call token              |
+| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`                                            | Server only      | Sign meeting tokens; without them calls return 503                          |
 
 ---
 
@@ -395,3 +397,40 @@ Accepted requests with a start and end time create a study session. Earlier acce
 Each participant can submit one report. One report sets the session to `awaiting_other`. Two positive reports set it to `completed`, two negative reports set it to `not_completed`, and disagreement sets it to `needs_verification`. Session reads include the caller’s own report and the shared status.
 
 For skill or language matching, `POST /api/v1/matches` accepts the optional `include_recurring: true` flag. The response can include `recurring_suggestions`, a map from candidate goal IDs to completed session counts. Both profiles must be active and discoverable, and suggestions are limited to current matches with shared weekly availability and at least two confirmed sessions together for the selected skill or language. If the history query fails, `recurring_unavailable: true` is returned alongside the ordinary matches.
+
+---
+
+## Student verification (US-20)
+
+A student proves they belong to the university named in their profile. The app emails a single-use link to their institutional address, and the student opens it to confirm. A verified student shows a **Verified student · `<domain>`** badge on `/profile`, on partner match cards and on `/partners/profile/[goalId]`.
+
+| Route                               | Request                     | Success                                                                  | Errors                                                                                                                                                                                                                                                                              |
+| ----------------------------------- | --------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/verification`          | —                           | `200 { status }`                                                         | `401` when signed out. `503 VERIFICATION_UNAVAILABLE` when the migration or the service-role key is missing.                                                                                                                                                                        |
+| `POST /api/v1/verification`         | `{ "email": "..." }`        | `202 { message, delivery: "smtp" \| "console", status }`                 | `401`. `400 INVALID_JSON`. `409 UNIVERSITY_REQUIRED`. `422 INVALID_EMAIL`. `422 EMAIL_DOMAIN_MISMATCH` (AC3). `409 ALREADY_VERIFIED`. `409 EMAIL_IN_USE`. `429 RATE_LIMITED` (60 s cool-down). `429 DAILY_LIMIT` (5 per 24 h). `502 EMAIL_SEND_FAILED`. `503 EMAIL_NOT_CONFIGURED`. |
+| `POST /api/v1/verification/confirm` | `{ "token": "<43 chars>" }` | `200 { message, verified: { email, domain, institution, verified_at } }` | `400 VERIFICATION_TOKEN_INVALID` (bad, unknown or already used). `410 VERIFICATION_TOKEN_EXPIRED`. `409 VERIFICATION_EMAIL_IN_USE`.                                                                                                                                                 |
+
+`status` has these fields:
+
+- `state` is `verified`, `pending` or `unverified`.
+- `university` and `requirement` describe the accepted domains: either `{ kind: "institution", institution, domains }` or `{ kind: "academic" }`.
+- `verified`, `pending`, `previous_institution` (set when the profile now names a different university), `resend_available_at` and `suggested_email`.
+
+**Domain rules** (`lib/verification/institutions.ts`):
+
+- **Known institutions** must use one of their own domains. Departmental subdomains are accepted (e.g. `stern.nyu.edu`) and alumni subdomains are rejected.
+- **Other institutions** must use an academic domain (`.edu`, `.edu.xx` or `.ac.xx`).
+
+**Link flow**:
+
+- The email links to `/verify-student?token=…`. That page only shows a **Confirm verification** button, so link scanners that prefetch URLs can't use up the token.
+- The link works signed out, lasts 1 hour and can be used once.
+- Only the token's SHA-256 hash is stored.
+
+**Badges**:
+
+- `POST /api/v1/matches` returns `verified_students` (a map of candidate goal id → email domain) when any match is verified.
+- `GET /api/v1/matching-goals/[goalId]/preview` adds `profile.verified_domain`.
+- A badge counts only while the profile's university still matches the institution it was verified for.
+
+**Environment** (server only): `SUPABASE_SERVICE_ROLE_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, optional `SMTP_SECURE`, and `APP_URL` (the base URL for emailed links). Without SMTP outside production, the link is printed to the server log (`delivery: "console"`).

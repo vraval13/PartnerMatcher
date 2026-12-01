@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { VerifiedBadge } from "@/app/components/VerifiedBadge";
 
 type Partner = {
   id: string;
@@ -22,9 +23,11 @@ type Partner = {
 export default function PartnerProfileClient({
   partner,
   initiallyFavorited,
+  verifiedDomain = null,
 }: {
   partner: Partner;
   initiallyFavorited: boolean;
+  verifiedDomain?: string | null;
 }) {
   const [isFavorite, setIsFavorite] = useState(initiallyFavorited);
   const [busy, setBusy] = useState(false);
@@ -73,6 +76,7 @@ export default function PartnerProfileClient({
           </p>
 
           <h1 className="mt-3 text-3xl font-bold">{partner.display_name || "A student"}</h1>
+          <VerifiedBadge domain={verifiedDomain} className="mt-3" />
 
           <div className="mt-6 space-y-3 text-sm">
             {partner.institution && (

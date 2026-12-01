@@ -12,6 +12,7 @@ import {
 import { MatchingInformationError } from "./information";
 import { createRateLimiter, postgrestQuote, sanitizeTags, type TagSource } from "./topic-tags";
 import { generateTopicTags, type TopicTagger } from "./topic-tagger";
+import { fetchVerifiedStudents } from "@/lib/verification/http";
 
 export type DBGoal = Omit<Goal, "availability"> & { matching_availability: Slot[] };
 export const matchingGoalSelection =
@@ -235,8 +236,25 @@ export async function findMatches(db: SupabaseClient, request: Request, now = ne
         }
       }
     }
+    // US-20 — badge data for verified students among the ranked matches.
+    // Optional: an empty map (e.g. migration not applied) simply shows no badges.
+    let verifiedStudents: Record<string, string> | undefined;
+    if (matches.length) {
+      const partnerByGoal = new Map(
+        candidateGoals.map((candidate) => [candidate.id, candidate.user_id])
+      );
+      const domains = await fetchVerifiedStudents(
+        db,
+        matches.map((match) => partnerByGoal.get(match.candidate_goal_id) ?? "")
+      );
+      for (const match of matches) {
+        const domain = domains.get(partnerByGoal.get(match.candidate_goal_id) ?? "");
+        if (domain) (verifiedStudents ??= {})[match.candidate_goal_id] = domain;
+      }
+    }
     return reply({
       matches,
+      verified_students: verifiedStudents,
       message: matches.length
         ? `${matches.length} suitable match(es) found.`
         : "No suitable match was found.",
@@ -316,8 +334,12 @@ export async function previewPartner(
     });
     if (pauseError) throw pauseError;
     if (paused) return unavailable();
+    const verifiedDomain = (await fetchVerifiedStudents(db, [candidate.user_id])).get(
+      candidate.user_id
+    );
     return reply({
       profile: {
+        ...(verifiedDomain ? { verified_domain: verifiedDomain } : {}),
         display_name: candidate.display_name,
         subject_or_skill: candidate.subject_or_skill ?? candidate.topic,
         category: candidate.category ?? "course",

@@ -3,6 +3,7 @@ export const instant = false;
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { loadOwnVerificationStatus } from "@/lib/verification/http";
 import { ProfileClient } from "./ProfileClient";
 
 export default async function ProfilePage() {
@@ -25,6 +26,13 @@ export default async function ProfilePage() {
     .from("user_courses")
     .select("goal, semester, courses(name, code)")
     .eq("user_id", user.id);
+
+  // US-20 — the student's own verification status (null if the feature isn't set up).
+  const verification = await loadOwnVerificationStatus(
+    supabase,
+    { id: user.id, email: user.email },
+    profile?.university ?? null
+  );
 
   const courses = (courseRows ?? [])
     .map(
@@ -54,6 +62,7 @@ export default async function ProfilePage() {
       user={user}
       profile={profile ?? null}
       courses={courses as { name: string; code: string; goal: string; semester: string }[]}
+      verification={verification}
     />
   );
 }
