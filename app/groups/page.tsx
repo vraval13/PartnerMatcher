@@ -22,7 +22,14 @@ type Group = {
   created_at: string;
   matching_goals: Goal | Goal[] | null;
 };
-const supabase = createClient();
+// Created lazily on first use (only ever from effects / click handlers, i.e. in
+// the browser). A module-level createClient() runs during `next build`
+// prerendering, where NEXT_PUBLIC_SUPABASE_* may be unset, and crashes the build.
+let browserClient: ReturnType<typeof createClient> | null = null;
+function getSupabase() {
+  if (!browserClient) browserClient = createClient();
+  return browserClient;
+}
 
 function goalLabel(value: Goal | Goal[] | null) {
   const goal = Array.isArray(value) ? value[0] : value;
@@ -65,6 +72,7 @@ type GroupsData = {
 
 // Pure fetch: no React state, so it can be started from an effect.
 async function fetchGroupsData(): Promise<GroupsData> {
+  const supabase = getSupabase();
   const { data: auth } = await supabase.auth.getUser();
   const currentUser = auth.user;
   if (!currentUser) return { userId: null, goals: [], groups: [], error: "" };
@@ -140,7 +148,7 @@ export default function GroupsPage() {
     setBusyId("create");
     setError("");
     setNotice("");
-    const { error: rpcError } = await supabase.rpc("create_study_group", {
+    const { error: rpcError } = await getSupabase().rpc("create_study_group", {
       target_goal_id: selectedGoal,
     });
     if (rpcError) setError(errorMessage(rpcError));
@@ -155,7 +163,7 @@ export default function GroupsPage() {
     setBusyId(groupId);
     setError("");
     setNotice("");
-    const { error: rpcError } = await supabase.rpc("join_study_group", {
+    const { error: rpcError } = await getSupabase().rpc("join_study_group", {
       target_group_id: groupId,
     });
     if (rpcError) setError(errorMessage(rpcError));
