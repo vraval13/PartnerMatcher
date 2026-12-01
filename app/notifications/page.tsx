@@ -53,9 +53,7 @@ export default function NotificationsPage() {
 
     if (response.ok) {
       setNotifications((current) =>
-        current.map((item) =>
-          item.id === id ? { ...item, is_read: true } : item
-        )
+        current.map((item) => (item.id === id ? { ...item, is_read: true } : item))
       );
     }
   }
@@ -71,9 +69,7 @@ export default function NotificationsPage() {
       })
       .catch((err) => {
         if (active) {
-          setError(
-            err instanceof Error ? err.message : "Something went wrong."
-          );
+          setError(err instanceof Error ? err.message : "Something went wrong.");
         }
       })
       .finally(() => {
@@ -88,36 +84,22 @@ export default function NotificationsPage() {
   }, []);
 
   return (
-    <main
-      className="min-h-screen p-6 md:p-10"
-      style={{ background: "var(--bg-page)" }}
-    >
+    <main className="min-h-screen p-6 md:p-10" style={{ background: "var(--bg-page)" }}>
       <div className="mx-auto max-w-3xl">
         <div className="mb-8">
-          <h1
-            className="text-3xl font-bold"
-            style={{ color: "var(--text-heading)" }}
-          >
+          <h1 className="text-3xl font-bold" style={{ color: "var(--text-heading)" }}>
             Notifications
           </h1>
 
-          <p
-            className="mt-2"
-            style={{ color: "var(--text-muted)" }}
-          >
+          <p className="mt-2" style={{ color: "var(--text-muted)" }}>
             Stay updated on your study connection requests.
           </p>
         </div>
 
         {loading ? (
-          <p style={{ color: "var(--text-muted)" }}>
-            Loading notifications...
-          </p>
+          <p style={{ color: "var(--text-muted)" }}>Loading notifications...</p>
         ) : error ? (
-          <div
-            className="rounded-xl border p-5"
-            style={{ borderColor: "var(--border-card)" }}
-          >
+          <div className="rounded-xl border p-5" style={{ borderColor: "var(--border-card)" }}>
             <p style={{ color: "var(--text-heading)" }}>{error}</p>
 
             <button
@@ -136,17 +118,11 @@ export default function NotificationsPage() {
               borderColor: "var(--border-card)",
             }}
           >
-            <h2
-              className="text-lg font-semibold"
-              style={{ color: "var(--text-heading)" }}
-            >
+            <h2 className="text-lg font-semibold" style={{ color: "var(--text-heading)" }}>
               You&apos;re all caught up!
             </h2>
 
-            <p
-              className="mt-2"
-              style={{ color: "var(--text-muted)" }}
-            >
+            <p className="mt-2" style={{ color: "var(--text-muted)" }}>
               New connection activity will appear here.
             </p>
           </div>
@@ -164,10 +140,7 @@ export default function NotificationsPage() {
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2
-                      className="font-semibold"
-                      style={{ color: "var(--text-heading)" }}
-                    >
+                    <h2 className="font-semibold" style={{ color: "var(--text-heading)" }}>
                       {notification.title}
                     </h2>
 
@@ -179,17 +152,11 @@ export default function NotificationsPage() {
                     )}
                   </div>
 
-                  <p
-                    className="mt-1"
-                    style={{ color: "var(--text-muted)" }}
-                  >
+                  <p className="mt-1" style={{ color: "var(--text-muted)" }}>
                     {notification.body ?? ""}
                   </p>
 
-                  <p
-                    className="mt-2 text-xs"
-                    style={{ color: "var(--text-muted)" }}
-                  >
+                  <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
                     {new Date(notification.created_at).toLocaleString()}
                   </p>
                 </div>
