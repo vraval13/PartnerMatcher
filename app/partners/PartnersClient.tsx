@@ -2467,7 +2467,10 @@ export default function PartnersClient({ user }: { user: User }) {
                               >
                                 {m.display_name}
                               </h3>
-                              <VerifiedBadge compact domain={verifiedStudents[m.candidate_goal_id]} />
+                              <VerifiedBadge
+                                compact
+                                domain={verifiedStudents[m.candidate_goal_id]}
+                              />
                               {index === 0 && <Chip tone="success">Top match</Chip>}
                             </div>
                             <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>

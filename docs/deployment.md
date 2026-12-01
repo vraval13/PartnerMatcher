@@ -79,17 +79,17 @@ SMTP_FROM="PartnerMatcher <no-reply@<your-domain>>"
 ### Student verification email (US-20)
 
 Supabase Auth's SMTP only sends Auth emails (sign-up confirmation, magic link, password reset,
-email change). It can't email a *second* address, such as a student's institutional email, without
+email change). It can't email a _second_ address, such as a student's institutional email, without
 changing their login email. So the app sends this email itself through **the same SMTP provider**:
 
 1. **Pick a provider** and verify your sending domain (SPF/DKIM): Resend, Brevo, SendGrid, Postmark,
    Amazon SES, or a Gmail/Workspace app password for testing.
-2. **Supabase → Authentication → Emails → SMTP Settings**: enable *Custom SMTP* and enter the same
+2. **Supabase → Authentication → Emails → SMTP Settings**: enable _Custom SMTP_ and enter the same
    host, port, username, password, sender email and sender name. The built-in sender only delivers
    to project team members and allows very few emails per hour.
-3. **Supabase → Authentication → Rate Limits**: raise *emails sent per hour* (the limit applies to Auth emails).
-4. **Supabase → Authentication → URL Configuration**: set *Site URL* to your production domain and
-   add `https://<your-domain>/**` and `http://localhost:3000/**` to *Redirect URLs*.
+3. **Supabase → Authentication → Rate Limits**: raise _emails sent per hour_ (the limit applies to Auth emails).
+4. **Supabase → Authentication → URL Configuration**: set _Site URL_ to your production domain and
+   add `https://<your-domain>/**` and `http://localhost:3000/**` to _Redirect URLs_.
 5. **Vercel → Settings → Environment Variables** (Production and Preview): add `APP_URL`, `SMTP_*` and
    `SUPABASE_SERVICE_ROLE_KEY`, then redeploy.
 6. Apply `supabase/migrations/20261201000000_us20_student_verification.sql` (see below).

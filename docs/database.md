@@ -276,14 +276,14 @@ One row per student who has requested institutional-email verification. Students
 their own row** (column grant without `token_hash` or the throttle counters) and can't write it.
 All writes go through the service-role API routes.
 
-| Column                                          | Type                 | Notes                                                                   |
-| ----------------------------------------------- | -------------------- | ----------------------------------------------------------------------- |
-| `user_id`                                       | UUID PK → auth.users | Cascade delete                                                          |
-| `verified_email` / `institution` / `verified_at` | TEXT / TEXT / TIMESTAMPTZ | Set together on confirmation; unique on `lower(verified_email)` |
-| `pending_email` / `pending_institution`         | TEXT                 | The outstanding request                                                 |
-| `token_hash`                                    | TEXT                 | SHA-256 hex of the emailed token (the token itself is never stored)     |
-| `token_expires_at`                              | TIMESTAMPTZ          | 1 hour after sending                                                    |
-| `last_sent_at` / `send_count` / `send_window_started_at` | —           | 60 s cool-down, 5 emails per rolling 24 h                               |
+| Column                                                   | Type                      | Notes                                                               |
+| -------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------- |
+| `user_id`                                                | UUID PK → auth.users      | Cascade delete                                                      |
+| `verified_email` / `institution` / `verified_at`         | TEXT / TEXT / TIMESTAMPTZ | Set together on confirmation; unique on `lower(verified_email)`     |
+| `pending_email` / `pending_institution`                  | TEXT                      | The outstanding request                                             |
+| `token_hash`                                             | TEXT                      | SHA-256 hex of the emailed token (the token itself is never stored) |
+| `token_expires_at`                                       | TIMESTAMPTZ               | 1 hour after sending                                                |
+| `last_sent_at` / `send_count` / `send_window_started_at` | —                         | 60 s cool-down, 5 emails per rolling 24 h                           |
 
 Functions (both `SECURITY DEFINER`, `search_path = ''`):
 

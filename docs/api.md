@@ -369,16 +369,16 @@ Errors:
 
 ## Environment variables
 
-| Variable                                 | Where used       | Notes                                                          |
-| ---------------------------------------- | ---------------- | -------------------------------------------------------------- |
-| `NEXT_PUBLIC_SUPABASE_URL`               | Browser + server | Project URL from Supabase dashboard                            |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`   | Browser + server | Anon/public key — safe to expose                               |
-| `SUPABASE_SERVICE_ROLE_KEY`              | Server only      | Never sent to the browser; dev register route and US-20 verification writes |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Server only | US-20 verification emails; required in production |
-| `APP_URL`                                | Server only      | Public base URL used in emailed verification links             |
-| `GEMINI_API_KEY` / `GEMINI_MODEL`        | Server only      | Optional — AI tags, Smart Connect, Study Buddy, session notes  |
-| `LIVEKIT_URL`                            | Server only      | `wss://<project>.livekit.cloud`; returned with each call token |
-| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Server only      | Sign meeting tokens; without them calls return 503             |
+| Variable                                                                            | Where used       | Notes                                                                       |
+| ----------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`                                                          | Browser + server | Project URL from Supabase dashboard                                         |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`                                              | Browser + server | Anon/public key — safe to expose                                            |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                         | Server only      | Never sent to the browser; dev register route and US-20 verification writes |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Server only      | US-20 verification emails; required in production                           |
+| `APP_URL`                                                                           | Server only      | Public base URL used in emailed verification links                          |
+| `GEMINI_API_KEY` / `GEMINI_MODEL`                                                   | Server only      | Optional — AI tags, Smart Connect, Study Buddy, session notes               |
+| `LIVEKIT_URL`                                                                       | Server only      | `wss://<project>.livekit.cloud`; returned with each call token              |
+| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`                                            | Server only      | Sign meeting tokens; without them calls return 503                          |
 
 ---
 
@@ -404,11 +404,11 @@ For skill or language matching, `POST /api/v1/matches` accepts the optional `inc
 
 A student proves they belong to the university named in their profile. The app emails a single-use link to their institutional address, and the student opens it to confirm. A verified student shows a **Verified student · `<domain>`** badge on `/profile`, on partner match cards and on `/partners/profile/[goalId]`.
 
-| Route                                   | Request                    | Success                                                     | Errors |
-| --------------------------------------- | -------------------------- | ----------------------------------------------------------- | ------ |
-| `GET /api/v1/verification`              | —                          | `200 { status }`                                            | `401` when signed out. `503 VERIFICATION_UNAVAILABLE` when the migration or the service-role key is missing. |
-| `POST /api/v1/verification`             | `{ "email": "..." }`       | `202 { message, delivery: "smtp" \| "console", status }`    | `401`. `400 INVALID_JSON`. `409 UNIVERSITY_REQUIRED`. `422 INVALID_EMAIL`. `422 EMAIL_DOMAIN_MISMATCH` (AC3). `409 ALREADY_VERIFIED`. `409 EMAIL_IN_USE`. `429 RATE_LIMITED` (60 s cool-down). `429 DAILY_LIMIT` (5 per 24 h). `502 EMAIL_SEND_FAILED`. `503 EMAIL_NOT_CONFIGURED`. |
-| `POST /api/v1/verification/confirm`     | `{ "token": "<43 chars>" }`| `200 { message, verified: { email, domain, institution, verified_at } }` | `400 VERIFICATION_TOKEN_INVALID` (bad, unknown or already used). `410 VERIFICATION_TOKEN_EXPIRED`. `409 VERIFICATION_EMAIL_IN_USE`. |
+| Route                               | Request                     | Success                                                                  | Errors                                                                                                                                                                                                                                                                              |
+| ----------------------------------- | --------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/verification`          | —                           | `200 { status }`                                                         | `401` when signed out. `503 VERIFICATION_UNAVAILABLE` when the migration or the service-role key is missing.                                                                                                                                                                        |
+| `POST /api/v1/verification`         | `{ "email": "..." }`        | `202 { message, delivery: "smtp" \| "console", status }`                 | `401`. `400 INVALID_JSON`. `409 UNIVERSITY_REQUIRED`. `422 INVALID_EMAIL`. `422 EMAIL_DOMAIN_MISMATCH` (AC3). `409 ALREADY_VERIFIED`. `409 EMAIL_IN_USE`. `429 RATE_LIMITED` (60 s cool-down). `429 DAILY_LIMIT` (5 per 24 h). `502 EMAIL_SEND_FAILED`. `503 EMAIL_NOT_CONFIGURED`. |
+| `POST /api/v1/verification/confirm` | `{ "token": "<43 chars>" }` | `200 { message, verified: { email, domain, institution, verified_at } }` | `400 VERIFICATION_TOKEN_INVALID` (bad, unknown or already used). `410 VERIFICATION_TOKEN_EXPIRED`. `409 VERIFICATION_EMAIL_IN_USE`.                                                                                                                                                 |
 
 `status` has these fields:
 

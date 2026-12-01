@@ -378,9 +378,7 @@ export function ProfileClient({
                 key={verificationState.version}
                 status={verificationState.status}
                 unavailable={!verificationState.status}
-                onStatus={(status) =>
-                  setVerificationState((prev) => ({ ...prev, status }))
-                }
+                onStatus={(status) => setVerificationState((prev) => ({ ...prev, status }))}
               />
 
               <section
