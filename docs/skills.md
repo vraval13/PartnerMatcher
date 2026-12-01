@@ -6,17 +6,22 @@ Every technology used in PartnerMatcher, why it was chosen, and the skill level 
 
 ## Stack at a glance
 
-| Layer              | Technology                                                                   | Status               |
-| ------------------ | ---------------------------------------------------------------------------- | -------------------- |
-| Frontend           | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4             | ✅ in use            |
-| Theme              | CSS custom-property token system, Geist Sans/Mono                            | ✅ in use            |
-| Auth               | Supabase Auth — email + password, email confirmation, OAuth (Google, GitHub) | ✅ in use (Sprint 4) |
-| Database           | PostgreSQL on Supabase — 11 tables, RLS, triggers                            | ✅ in use (Sprint 4) |
-| Sessions           | Cookie-based via `@supabase/ssr`                                             | ✅ in use (Sprint 4) |
-| Hosting            | Vercel (frontend) · Supabase (DB + Auth)                                     | ✅ configured        |
-| CI / VCS           | GitHub, GitHub Actions                                                       | ✅ configured        |
-| Matching algorithm | Rule-based engine in TypeScript                                              | 📋 Phase 2           |
-| Testing            | Vitest (unit), Playwright (E2E)                                              | 📋 Phase 2           |
+| Layer              | Technology                                                                                  | Status                              |
+| ------------------ | ------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Frontend           | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4                            | ✅ in use                           |
+| Theme              | CSS custom-property token system, Geist Sans/Mono                                           | ✅ in use                           |
+| Auth               | Supabase Auth — email + password, email confirmation, OAuth (Google, GitHub)                | ✅ in use (Sprint 4)                |
+| Database           | PostgreSQL on Supabase — RLS on every table, security-definer RPCs, triggers                | ✅ in use (Sprint 4–5)              |
+| Realtime           | Supabase Realtime — Postgres Changes + broadcast (chat, read receipts, typing)              | ✅ in use (Sprint 5 · US-26)        |
+| Sessions           | Cookie-based via `@supabase/ssr`                                                            | ✅ in use (Sprint 4)                |
+| Hosting            | Vercel (frontend) · Supabase (DB + Auth)                                                    | ✅ configured                       |
+| CI / VCS           | GitHub, GitHub Actions                                                                      | ✅ configured                       |
+| Matching algorithm | Rule-based engine in TypeScript (`lib/matching/engine.ts`) + AI topic tags                  | ✅ in use (Sprint 3, tags Sprint 5) |
+| AI                 | Google Gemini via `@google/genai` — structured output + function calling                    | ✅ in use (Sprint 5 · US-26, US-27) |
+| Video              | LiveKit Cloud — `livekit-server-sdk`, `livekit-client`, `@livekit/components-react`         | ✅ in use (Sprint 5 · US-26)        |
+| Email              | nodemailer over SMTP (Gmail + App Password)                                                 | ✅ in use (Sprint 5 · US-20)        |
+| Testing            | Node test runner via `tsx --test`; PGlite for real-Postgres RLS/migration tests (324 tests) | ✅ in use                           |
+| E2E testing        | Playwright                                                                                  | 📋 planned                          |
 
 > There is no separate Express / Node.js backend server. The app calls Supabase directly from Next.js Server Components, Route Handlers, and Client Components via the Supabase JS SDK.
 
@@ -140,10 +145,10 @@ Key patterns:
 | ----------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | **Frontend**      | React 19, TypeScript, Next.js App Router and middleware, Tailwind v4, CSS variables, Supabase client auth | Playwright                       |
 | **Database**      | PostgreSQL constraints, RLS policies, `auth.uid()`, Supabase migrations                                   | Partial indexes, enum migrations |
-| **Matching / QA** | Deterministic algorithms, Given/When/Then tests, Vitest                                                   | Property-based testing           |
+| **Matching / QA** | Deterministic algorithms, Given/When/Then tests, Node test runner (`tsx --test`), PGlite                  | Property-based testing           |
 | **Full-stack**    | All of the above                                                                                          | CI/CD                            |
 | **DevOps**        | GitHub Actions, Vercel, Supabase project setup                                                            | Supabase CLI migrations          |
 
 ---
 
-_Last updated: 2026-11-01 (Sprint 4 — Supabase auth + DB in use; Express backend removed)._
+_Last updated: 2026-12-01 (Sprint 5 — Gemini, LiveKit, Supabase Realtime, nodemailer, `tsx --test` + PGlite)._

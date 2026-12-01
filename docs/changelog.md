@@ -5,7 +5,19 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.13.0] — 2026-12-01 (US-20 Verify Student Identity)
+## [0.13.1] — 2026-12-01 (Sprint 5 · documentation consolidation)
+
+### Changed
+
+- **Sprint history consolidated.** "Sprint 5b", "Sprint 6" and "Sprint 7" were never separate sprints. All of this work belongs to **Sprint 5**, which covers US-09, US-10, US-26 (new), US-27 (new), US-14, US-18, US-19, US-20 and US-21. Updated in `README.md` and `docs/*`.
+- **New story numbers.** AI topic tags, Gemini Assist (Smart Connect and goal from one sentence), partner chat and video meetings, and the availability redesign are grouped under **US-26**. Study Buddy and the AI meeting notes are grouped under **US-27**.
+- **Docs now cover US-14, US-18, US-19 and US-21.** These were merged without documentation. The schema, API, pages and RLS are now described in `features.md`, `api.md`, `database.md` and `architecture.md`.
+- **Deployment guide.** The SMTP example now uses Gmail with an App Password (`smtp.gmail.com:465`), which the team uses. Resend stays as an alternative.
+- **Test count corrected.** The suite has **324 tests in 28 files**. US-19 and US-21 have no automated tests yet.
+
+---
+
+## [0.13.0] — 2026-12-01 (Sprint 5 · US-20 Verify Student Identity)
 
 ### Added
 
@@ -27,7 +39,39 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.12.0] — 2026-11-28 (Study Buddy agent & AI session notes)
+## [0.12.1] — 2026-11-30 (Sprint 5 · US-21, US-18, US-14, US-19, US-26 availability redesign)
+
+### Added
+
+- **US-21 — Small group study sessions** (`/groups`).
+  - Migration `20261127180000_us21_group_study_sessions.sql` adds `study_groups` (capacity 3–5, default 5; `participant_count` kept in sync by the `study_group_member_count` trigger) and `study_group_members`.
+  - `create_study_group(target_goal_id)` and `join_study_group(target_group_id)` are security-definer RPCs. Joining locks the group row and is idempotent. The errors are `GROUP_GOAL_NOT_ELIGIBLE`, `GROUP_NOT_FOUND`, `GROUP_FULL` and `GROUP_NOT_ELIGIBLE`.
+  - RLS: any signed-in student can read groups, and members can read only their own membership rows. There are no direct writes, and anonymous access is revoked.
+- **US-18 — Record session outcome** (`/sessions`, sidebar "Study Sessions").
+  - Migration `20261129032746_us18_study_sessions_us14_recurring_partners.sql` adds `study_sessions` (one per accepted request that has a proposed time, created by the `create_study_session_on_acceptance` trigger, with earlier accepted requests backfilled) and `session_outcomes` (one immutable report per participant).
+  - The `record_session_outcome()` RPC sets `outcome_status`: `awaiting_other`, `completed`, `not_completed` or `needs_verification`.
+  - API: `GET /api/v1/me/sessions`, `GET /api/v1/sessions/[id]` and `POST /api/v1/sessions/[id]/outcomes` (`lib/sessions/*`). The errors are 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ENDED` / `OUTCOME_ALREADY_RECORDED` and 422 `INVALID_OUTCOME` / `INVALID_FILTER`.
+  - Tests: `tests/study-sessions-database.test.ts` (2) and `tests/session-outcomes-http.test.ts` (2).
+- **US-14 — Recurring practice partner suggestion.**
+  - `POST /api/v1/matches` accepts `include_recurring: true` and returns `recurring_suggestions` and `recurring_unavailable`. A partner qualifies after at least 2 completed sessions on the same skill, as long as both profiles are discoverable and not paused.
+  - The `recurring_practice_partners(goal_id)` RPC is in the US-18 migration.
+  - The match card shows a "Keep practicing together" banner. A new test was added to `tests/matching-http.test.ts`.
+- **US-19 — Activity notifications** (`/notifications`, sidebar "Notifications").
+  - Migration `20261130000000_us19_activity_notifications.sql` adds the `create_connection_notification()` trigger. It creates a notification when a request is sent, accepted, declined or cancelled, with metadata `{connection_id, actor_id, event}`.
+  - API: `GET /api/v1/notifications` (newest 50) and `PATCH /api/v1/notifications/[id]` (mark as read).
+  - The page groups notifications by Today / Yesterday / This week / Earlier, with an All / Unread filter, "Mark all as read" and empty states.
+- **US-26 — Availability redesign** (`app/availability/AvailabilityClient.tsx`).
+  - A goal picker, stat tiles (weekly slots, hours per week, days covered), slots grouped by day with edit and delete, and an add/edit form with a timezone list and inline validation.
+  - A loading skeleton and empty states. It uses `PATCH|DELETE /api/v1/matching-goals/[goalId]/availability/[slotId]`.
+
+### Fixed
+
+- **US-15** — partner previews are now blocked when the candidate's matching is paused.
+- Mobile layout fixes across the authenticated pages, and a notifications page layout fix.
+
+---
+
+## [0.12.0] — 2026-11-28 (Sprint 5 · US-27 Study Buddy agent & AI meeting notes)
 
 ### Added
 
@@ -46,11 +90,11 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
   - `GET|POST /api/v1/connections/[id]/notes` and `DELETE /api/v1/connections/[id]/notes/[noteId]` (`lib/ai/session-notes.ts`) return 409 (`CHAT_CLOSED`), 422 (`NOTES_TOO_LONG` or `NOT_ENOUGH_CONTENT`) or 429 (5 requests per minute).
 - **Study Buddy** entry in the sidebar.
 - Migration `20261129000000_session_notes.sql` adds the `session_notes` table with RLS: participants can read, only the author on an accepted connection can insert, and only the author can delete.
-- New tests: `tests/agent.test.ts` (14), `tests/session-notes.test.ts` (9) and `tests/session-notes-database.test.ts` (1, real Postgres RLS). The total is now **307 tests**.
+- New tests: `tests/agent.test.ts` (15), `tests/session-notes.test.ts` (9) and `tests/session-notes-database.test.ts` (1, real Postgres RLS).
 
 ---
 
-## [0.11.0] — 2026-11-28 (Partner Chat & Live Meetings)
+## [0.11.0] — 2026-11-28 (Sprint 5 · US-26 Partner Chat & Video Meetings)
 
 ### Added
 
@@ -73,7 +117,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.10.0] — 2026-11-28 (Smart Connect & Goal from One Sentence)
+## [0.10.0] — 2026-11-28 (Sprint 5 · US-26 Gemini Assist: Smart Connect & Goal from One Sentence)
 
 ### Added
 
@@ -94,7 +138,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.9.0] — 2026-11-26 (AI Topic Tags)
+## [0.9.0] — 2026-11-26 (Sprint 5 · US-26 AI Topic Tags)
 
 ### Added
 
@@ -113,7 +157,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.8.1] — 2026-11-25 (US-10 — View Sent Connection Requests)
+## [0.8.1] — 2026-11-25 (Sprint 5 · US-10 View Sent Connection Requests)
 
 ### Added
 
@@ -127,7 +171,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.8.0] — 2026-11-25 (US-09 — Duplicate Connection Request Prevention)
+## [0.8.0] — 2026-11-25 (Sprint 5 · US-09 Duplicate Connection Request Prevention)
 
 ### Added
 

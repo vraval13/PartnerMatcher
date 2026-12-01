@@ -2,11 +2,26 @@
 
 PartnerMatcher has **no custom REST API server**. All data access goes through the **Supabase JS SDK** directly from Next.js — Server Components, Client Components, and Route Handlers each use the appropriate Supabase client.
 
-There is one internal Next.js API Route:
+Next.js Route Handlers wrap the logic that needs server-side checks, secrets or third-party services. Each one uses the signed-in student's own Supabase client, so RLS still applies.
 
 | Route                     | Purpose                                         | Available                            |
 | ------------------------- | ----------------------------------------------- | ------------------------------------ |
 | `POST /api/auth/register` | Pre-confirmed account creation for dev use only | Dev only — returns 404 in production |
+
+**Versioned routes (`/api/v1/*`)**
+
+| Area                        | Routes                                                                                                                                                                 | Sprint · Story                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Matching goals              | `GET/POST/PATCH/DELETE matching-goals`, `GET/POST matching-goals/[goalId]/availability`, `PATCH/DELETE …/availability/[slotId]`, `GET matching-goals/[goalId]/preview` | Sprint 3 · US-01/02/07; availability edit in Sprint 5 · US-26 |
+| Matching                    | `POST matches`, `GET/PATCH matching-status`, `GET/POST/DELETE favorites`                                                                                               | Sprint 3 · US-04/05/15/16/17; Sprint 5 · US-14, US-20         |
+| Connections                 | `GET/POST connections`, `GET connections/sent`, `PATCH connections/[id]`                                                                                               | Sprint 3 · US-08/11/12/13; Sprint 5 · US-09, US-10            |
+| AI assist                   | `POST matching-goals/topic-tags`, `POST ai/draft-request`, `POST ai/parse-goal`                                                                                        | Sprint 5 · US-26                                              |
+| Chat & video                | `GET conversations`, `GET/POST connections/[id]/messages`, `POST connections/[id]/read`, `POST connections/[id]/call`                                                  | Sprint 5 · US-26                                              |
+| Study Buddy & notes         | `POST agent`, `GET/POST connections/[id]/notes`, `DELETE connections/[id]/notes/[noteId]`                                                                              | Sprint 5 · US-27                                              |
+| Study sessions              | `GET me/sessions`, `GET sessions/[id]`, `POST sessions/[id]/outcomes`                                                                                                  | Sprint 5 · US-18                                              |
+| Notifications               | `GET notifications`, `PATCH notifications/[id]`                                                                                                                        | Sprint 5 · US-19                                              |
+| Student verification        | `GET/POST verification`, `POST verification/confirm`                                                                                                                   | Sprint 5 · US-20                                              |
+| Group study (RPC, no route) | `supabase.rpc("create_study_group")`, `supabase.rpc("join_study_group")`                                                                                               | Sprint 5 · US-21                                              |
 
 ---
 
@@ -219,13 +234,13 @@ function currentSemester(): string {
 
 All Supabase queries from the browser are filtered by RLS automatically. Key policies:
 
-| Table           | What users can do                                                 |
-| --------------- | ----------------------------------------------------------------- |
-| `profiles`      | Read own row + all discoverable profiles; update own row only     |
-| `courses`       | Read all; insert and update (authenticated users, for onboarding) |
-| `user_courses`  | Read own + discoverable users; write own only                     |
-| `notifications` | Read and mark-read own only; inserts via service role             |
-| `match_scores`  | Read own pair rows; service role only for writes                  |
+| Table           | What users can do                                                       |
+| --------------- | ----------------------------------------------------------------------- |
+| `profiles`      | Read own row + all discoverable profiles; update own row only           |
+| `courses`       | Read all; insert and update (authenticated users, for onboarding)       |
+| `user_courses`  | Read own + discoverable users; write own only                           |
+| `notifications` | Read and mark-read own only; inserts only by the US-19 database trigger |
+| `match_scores`  | Read own pair rows; service role only for writes                        |
 
 Full policy definitions are in `docs/sql/supabase_schema.sql`.
 
@@ -258,7 +273,19 @@ Errors: `400` validation, `409` email taken, `404` in production.
 
 ---
 
-## Partner chat & meetings
+## AI assist (Sprint 5 · US-26)
+
+All three routes require a session, are rate limited per user, return `Cache-Control: private, no-store`, and only ever send the minimum text to Gemini (no names or ids). The AI output is treated as untrusted input and checked by the same validators as manual input.
+
+| Route                                    | Request                               | Success                                                      | Errors / fallback                                                                                        |
+| ---------------------------------------- | ------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/matching-goals/topic-tags` | `{ topic, course_code? }`             | `200 { tags, source: "ai" \| "keyword" }`                    | `401`, `422` invalid topic, `429`. Falls back to keyword tags without `GEMINI_API_KEY` or on AI failure. |
+| `POST /api/v1/ai/draft-request`          | `{ goal_id, candidate_goal_id }`      | `200` topic, chosen shared window, duration, message, source | `401`, `422`, `429`, `404 CANDIDATE_NOT_IN_RESULTS`. Template fallback without a key or on AI failure.   |
+| `POST /api/v1/ai/parse-goal`             | `{ text, timezone? }` (8+ characters) | `200` draft goal with `filled` fields and remaining `issues` | `401`, `422 INVALID_TEXT` / `NOT_A_GOAL`, `429`, `503 AI_UNAVAILABLE` (form stays manual).               |
+
+---
+
+## Partner chat & meetings (Sprint 5 · US-26)
 
 All routes require a session and return `Cache-Control: private, no-store`. A connection id the caller doesn't participate in returns `404 CONVERSATION_NOT_FOUND` (never 403, so ids can't be probed).
 
@@ -307,7 +334,7 @@ Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, 
 
 ---
 
-## AI session notes
+## AI meeting notes (Sprint 5 · US-27)
 
 ### `GET /api/v1/connections/[id]/notes`
 
@@ -334,7 +361,7 @@ Only the author can delete a note. Returns `{ id, deleted: true }`, or `404 NOTE
 
 ---
 
-## Study Buddy agent
+## Study Buddy agent (Sprint 5 · US-27)
 
 ### `POST /api/v1/agent`
 
@@ -382,9 +409,7 @@ Errors:
 
 ---
 
-_Last updated: 2026-11-01 (Sprint 4 — rewritten; no Express backend; all data access via Supabase JS SDK)._
-
-## Study sessions and recurring practice partners (US-18, US-14)
+## Study sessions and recurring practice partners (Sprint 5 · US-18, US-14)
 
 Accepted requests with a start and end time create a study session. Earlier accepted requests with time windows are included when the session migration is applied.
 
@@ -400,7 +425,41 @@ For skill or language matching, `POST /api/v1/matches` accepts the optional `inc
 
 ---
 
-## Student verification (US-20)
+## Activity notifications (Sprint 5 · US-19)
+
+Notifications are written only by the `create_connection_notification()` database trigger (see `database.md`), never by the browser or a route handler. Both routes require a session and only touch the caller's own rows.
+
+| Route                              | Request | Success                                                                                        | Errors                                                                 |
+| ---------------------------------- | ------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `GET /api/v1/notifications`        | —       | `200 { notifications: [{ id, type, title, body, metadata, is_read, created_at }] }`, newest 50 | `401` signed out · `503` database error                                |
+| `PATCH /api/v1/notifications/[id]` | —       | `200 { notification: { id, is_read: true } }`                                                  | `401` signed out · `404` not found or not yours · `503` database error |
+
+`type` is `connection_request`, `connection_accepted`, `connection_rejected` or `system`. `metadata` is `{ connection_id, actor_id, event }`, where `event` is `connection_request`, `connection_accepted`, `connection_rejected` or `connection_cancelled`. "Mark all as read" on `/notifications` sends one `PATCH` per unread item.
+
+---
+
+## Small group study sessions (Sprint 5 · US-21)
+
+There is no route handler. `/groups` calls two security-definer RPCs with the browser Supabase client; RLS lets signed-in students read `study_groups` and their own `study_group_members` rows, and blocks direct writes.
+
+```ts
+// Create a group for one of my listed goals (capacity 5, creator joins automatically)
+await supabase.rpc("create_study_group", { target_goal_id: goalId });
+
+// Join an open group with a compatible goal (row-locked; re-joining is a no-op)
+await supabase.rpc("join_study_group", { target_group_id: groupId });
+```
+
+| Error (exception message) | When                                                          |
+| ------------------------- | ------------------------------------------------------------- |
+| `GROUP_GOAL_NOT_ELIGIBLE` | The goal isn't yours, isn't listed, or is archived            |
+| `GROUP_NOT_FOUND`         | The group doesn't exist                                       |
+| `GROUP_FULL`              | `participant_count` already equals `capacity`                 |
+| `GROUP_NOT_ELIGIBLE`      | None of your listed goals is compatible with the group's goal |
+
+---
+
+## Student verification (Sprint 5 · US-20)
 
 A student proves they belong to the university named in their profile. The app emails a single-use link to their institutional address, and the student opens it to confirm. A verified student shows a **Verified student · `<domain>`** badge on `/profile`, on partner match cards and on `/partners/profile/[goalId]`.
 
@@ -433,4 +492,8 @@ A student proves they belong to the university named in their profile. The app e
 - `GET /api/v1/matching-goals/[goalId]/preview` adds `profile.verified_domain`.
 - A badge counts only while the profile's university still matches the institution it was verified for.
 
-**Environment** (server only): `SUPABASE_SERVICE_ROLE_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, optional `SMTP_SECURE`, and `APP_URL` (the base URL for emailed links). Without SMTP outside production, the link is printed to the server log (`delivery: "console"`).
+**Environment** (server only): `SUPABASE_SERVICE_ROLE_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, optional `SMTP_SECURE`, and `APP_URL` (the base URL for emailed links). Without SMTP outside production, the link is printed to the server log (`delivery: "console"`). The team uses Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, a 16-character Google App Password as `SMTP_PASS`, and the same Gmail address in `SMTP_FROM` (see `deployment.md`).
+
+---
+
+_Last updated: 2026-12-01 (Sprint 5 — AI assist, chat & video, Study Buddy, meeting notes, study sessions, recurring partners, notifications, group study, student verification)._

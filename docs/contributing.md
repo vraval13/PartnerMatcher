@@ -194,4 +194,4 @@ When reviewing:
 
 ---
 
-_Last updated: 2026-11-01 (Sprint 4 — auth/onboarding checklist items added)._
+_Last updated: 2026-12-01 (Sprint 5 — no workflow changes; see `changelog.md` for Sprint 5 stories)._
