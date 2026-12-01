@@ -20,10 +20,7 @@ export async function GET() {
     .limit(50);
 
   if (error) {
-    return Response.json(
-      { error: "Unable to load notifications." },
-      { status: 503 }
-    );
+    return Response.json({ error: "Unable to load notifications." }, { status: 503 });
   }
 
   return Response.json({ notifications: data ?? [] });

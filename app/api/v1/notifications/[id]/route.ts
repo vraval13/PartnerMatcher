@@ -4,7 +4,10 @@ type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(_request: Request, context: Context) {
   const db = await createClient();
-  const { data: { user }, error: authError } = await db.auth.getUser();
+  const {
+    data: { user },
+    error: authError,
+  } = await db.auth.getUser();
 
   if (authError || !user) {
     return Response.json({ error: "Sign in required." }, { status: 401 });

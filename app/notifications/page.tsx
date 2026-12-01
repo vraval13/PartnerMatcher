@@ -42,9 +42,7 @@ export default function NotificationsPage() {
 
     if (response.ok) {
       setNotifications((current) =>
-        current.map((item) =>
-          item.id === id ? { ...item, is_read: true } : item
-        )
+        current.map((item) => (item.id === id ? { ...item, is_read: true } : item))
       );
     }
   }
@@ -70,12 +68,19 @@ export default function NotificationsPage() {
         ) : error ? (
           <div className="rounded-xl border p-5" style={{ borderColor: "var(--border-card)" }}>
             <p style={{ color: "var(--text-heading)" }}>{error}</p>
-            <button onClick={loadNotifications} className="mt-3 font-semibold" style={{ color: "var(--brand)" }}>
+            <button
+              onClick={loadNotifications}
+              className="mt-3 font-semibold"
+              style={{ color: "var(--brand)" }}
+            >
               Try again
             </button>
           </div>
         ) : notifications.length === 0 ? (
-          <div className="rounded-xl border p-8 text-center" style={{ background: "var(--bg-card)", borderColor: "var(--border-card)" }}>
+          <div
+            className="rounded-xl border p-8 text-center"
+            style={{ background: "var(--bg-card)", borderColor: "var(--border-card)" }}
+          >
             <h2 className="text-lg font-semibold" style={{ color: "var(--text-heading)" }}>
               You're all caught up!
             </h2>
@@ -101,7 +106,10 @@ export default function NotificationsPage() {
                       {notification.title}
                     </h2>
                     {!notification.is_read && (
-                      <span className="h-2 w-2 rounded-full" style={{ background: "var(--brand)" }} />
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ background: "var(--brand)" }}
+                      />
                     )}
                   </div>
                   <p className="mt-1" style={{ color: "var(--text-muted)" }}>
