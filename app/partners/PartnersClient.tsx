@@ -522,7 +522,7 @@ function GoalAssistant({
       <AiHeader
         title="Describe your goal"
         badge={<Chip tone="brand">AI assist</Chip>}
-        body="Type one sentence and Gemini fills in the form below. You review everything before saving."
+        body="Type one sentence and AI assistant fills in the form below. You review everything before saving."
       />
 
       <textarea
