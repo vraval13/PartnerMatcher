@@ -7,10 +7,25 @@ type Notification = {
   type: string;
   title: string;
   body: string | null;
-  metadata: { connection_id?: string; actor_id?: string; event?: string } | null;
+  metadata: {
+    connection_id?: string;
+    actor_id?: string;
+    event?: string;
+  } | null;
   is_read: boolean;
   created_at: string;
 };
+
+async function fetchNotifications(): Promise<Notification[]> {
+  const response = await fetch("/api/v1/notifications");
+  const result = await response.json();
+
+  if (!response.ok) {
+    throw new Error(result.error || "Could not load notifications.");
+  }
+
+  return result.notifications ?? [];
+}
 
 export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -22,12 +37,8 @@ export default function NotificationsPage() {
     setError("");
 
     try {
-      const response = await fetch("/api/v1/notifications");
-      const result = await response.json();
-
-      if (!response.ok) throw new Error(result.error || "Could not load notifications.");
-
-      setNotifications(result.notifications ?? []);
+      const data = await fetchNotifications();
+      setNotifications(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -42,32 +53,73 @@ export default function NotificationsPage() {
 
     if (response.ok) {
       setNotifications((current) =>
-        current.map((item) => (item.id === id ? { ...item, is_read: true } : item))
+        current.map((item) =>
+          item.id === id ? { ...item, is_read: true } : item
+        )
       );
     }
   }
 
   useEffect(() => {
-    loadNotifications();
+    let active = true;
+
+    fetchNotifications()
+      .then((data) => {
+        if (active) {
+          setNotifications(data);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Something went wrong."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
-    <main className="min-h-screen p-6 md:p-10" style={{ background: "var(--bg-page)" }}>
+    <main
+      className="min-h-screen p-6 md:p-10"
+      style={{ background: "var(--bg-page)" }}
+    >
       <div className="mx-auto max-w-3xl">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold" style={{ color: "var(--text-heading)" }}>
+          <h1
+            className="text-3xl font-bold"
+            style={{ color: "var(--text-heading)" }}
+          >
             Notifications
           </h1>
-          <p className="mt-2" style={{ color: "var(--text-muted)" }}>
+
+          <p
+            className="mt-2"
+            style={{ color: "var(--text-muted)" }}
+          >
             Stay updated on your study connection requests.
           </p>
         </div>
 
         {loading ? (
-          <p style={{ color: "var(--text-muted)" }}>Loading notifications...</p>
+          <p style={{ color: "var(--text-muted)" }}>
+            Loading notifications...
+          </p>
         ) : error ? (
-          <div className="rounded-xl border p-5" style={{ borderColor: "var(--border-card)" }}>
+          <div
+            className="rounded-xl border p-5"
+            style={{ borderColor: "var(--border-card)" }}
+          >
             <p style={{ color: "var(--text-heading)" }}>{error}</p>
+
             <button
               onClick={loadNotifications}
               className="mt-3 font-semibold"
@@ -79,12 +131,22 @@ export default function NotificationsPage() {
         ) : notifications.length === 0 ? (
           <div
             className="rounded-xl border p-8 text-center"
-            style={{ background: "var(--bg-card)", borderColor: "var(--border-card)" }}
+            style={{
+              background: "var(--bg-card)",
+              borderColor: "var(--border-card)",
+            }}
           >
-            <h2 className="text-lg font-semibold" style={{ color: "var(--text-heading)" }}>
-              You're all caught up!
+            <h2
+              className="text-lg font-semibold"
+              style={{ color: "var(--text-heading)" }}
+            >
+              You&apos;re all caught up!
             </h2>
-            <p className="mt-2" style={{ color: "var(--text-muted)" }}>
+
+            <p
+              className="mt-2"
+              style={{ color: "var(--text-muted)" }}
+            >
               New connection activity will appear here.
             </p>
           </div>
@@ -102,9 +164,13 @@ export default function NotificationsPage() {
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="font-semibold" style={{ color: "var(--text-heading)" }}>
+                    <h2
+                      className="font-semibold"
+                      style={{ color: "var(--text-heading)" }}
+                    >
                       {notification.title}
                     </h2>
+
                     {!notification.is_read && (
                       <span
                         className="h-2 w-2 rounded-full"
@@ -112,10 +178,18 @@ export default function NotificationsPage() {
                       />
                     )}
                   </div>
-                  <p className="mt-1" style={{ color: "var(--text-muted)" }}>
+
+                  <p
+                    className="mt-1"
+                    style={{ color: "var(--text-muted)" }}
+                  >
                     {notification.body ?? ""}
                   </p>
-                  <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+
+                  <p
+                    className="mt-2 text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
                     {new Date(notification.created_at).toLocaleString()}
                   </p>
                 </div>
