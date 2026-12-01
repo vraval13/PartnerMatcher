@@ -26,12 +26,25 @@ bunx prettier --check .   # format check
 
 Configure the team's Supabase URL and publishable key in `.env.local`, then open http://localhost:3000.
 
+### Environment variables
+
+| Variable                                                                            | Required?                  | Enables                                                                                     |
+| ----------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`                 | Yes                        | Everything (browser-safe)                                                                   |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                         | For US-20                  | Dev-only register route and student-verification writes (server only)                       |
+| `GEMINI_API_KEY` / `GEMINI_MODEL`                                                   | Optional                   | US-26 AI topic tags, Smart Connect, goal-from-sentence; US-27 Study Buddy and session notes |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`                            | Optional                   | US-26 video meetings (`/meet/[id]`)                                                         |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Required in production     | US-20 verification emails (e.g. Gmail `smtp.gmail.com:465` with an App Password)            |
+| `APP_URL`                                                                           | Required for US-20 in prod | Base URL used in the emailed verification link                                              |
+
+Every feature degrades cleanly when its optional keys are missing: AI features fall back to keyword/template output, calls return `503 CALL_UNAVAILABLE`, and in development the verification link is printed to the `next dev` terminal instead of being emailed.
+
 > **Security rules:**
 >
 > - Never commit `.env.local` or any `.env*` file
 > - Never place `SUPABASE_SERVICE_ROLE_KEY` in a `NEXT_PUBLIC_` variable
-> - `GEMINI_API_KEY` (optional, enables AI topic tags, Smart Connect drafts, goal-from-sentence, the Study Buddy agent and AI session notes) is server-only — never place it in a `NEXT_PUBLIC_` variable
-> - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (optional, enable video meetings) are server-only — the browser only ever receives a short-lived room token
+> - `GEMINI_API_KEY`, `LIVEKIT_*`, `SMTP_*` and `APP_URL` are server-only — never place them in a `NEXT_PUBLIC_` variable. The browser only ever receives a short-lived LiveKit room token
+> - With Gmail SMTP, `SMTP_PASS` is a 16-character Google **App Password** (2-Step Verification required), never the account password, and `SMTP_FROM` must use the same Gmail address as `SMTP_USER`
 > - OAuth providers and email confirmation are configured in Supabase Authentication, not by a frontend flag
 > - `docs/sql/` is gitignored — it contains the full schema with sensitive structure
 
@@ -47,6 +60,7 @@ PartnerMatcher/
 │   │   ├── ThemeToggle.tsx         # Sun/moon icon button
 │   │   ├── Navbar.tsx              # Floating pill navbar (landing page)
 │   │   ├── PageLayout.tsx          # Shared Sidebar + main wrapper
+│   │   ├── VerifiedBadge.tsx       # US-20: "Verified student · domain" badge
 │   │   └── ScrollAnimations.tsx    # IntersectionObserver scroll-reveal
 │   ├── dashboard/                  # /dashboard route
 │   │   ├── Sidebar.tsx             # Left navigation sidebar (all app pages)
@@ -54,18 +68,26 @@ PartnerMatcher/
 │   │   ├── DashboardClient.tsx     # Dashboard UI
 │   │   └── page.tsx                # Server component + auth guard
 │   ├── partners/                   # /partners route
-│   │   ├── PartnersClient.tsx      # Study partner matching UI
+│   │   ├── PartnersClient.tsx      # Matching UI: goals, AI tags, Smart Connect, recurring-partner banner (US-14)
 │   │   ├── page.tsx                # Server component + auth guard
-│   │   └── profile/[goalId]/       # Partner profile preview page
+│   │   └── profile/[goalId]/       # Partner profile preview page (+ verified badge)
 │   ├── requests/                   # /requests route
-│   │   ├── RequestsClient.tsx      # Connection requests UI (received/sent tabs)
+│   │   ├── RequestsClient.tsx      # Connection requests UI (received/sent tabs, Message / Video call)
 │   │   └── page.tsx                # Server component + auth guard
 │   ├── availability/               # /availability route
-│   │   ├── AvailabilityClient.tsx  # Weekly availability slot manager
+│   │   ├── AvailabilityClient.tsx  # US-26 redesign: per-goal slots, stat tiles, add/edit/delete
 │   │   └── page.tsx
+│   ├── sessions/                   # US-18: /sessions — study sessions + outcome reporting
+│   ├── notifications/              # US-19: /notifications — activity feed, filters, mark read
+│   ├── groups/                     # US-21: /groups — create / join small study groups
+│   ├── messages/                   # US-26: /messages — partner chat + US-27 ✨ Notes drawer
+│   ├── meet/[id]/                  # US-26: /meet/[id] — LiveKit video meeting
+│   ├── assistant/                  # US-27: /assistant — Study Buddy AI agent
+│   ├── verify-student/             # US-20: /verify-student — confirm the emailed link
 │   ├── onboarding/                 # /onboarding route (7-step wizard)
 │   ├── profile/                    # /profile + /profile/courses
 │   │   ├── ProfileClient.tsx       # Profile editor
+│   │   ├── StudentVerificationCard.tsx # US-20: institutional email verification card
 │   │   ├── page.tsx
 │   │   └── courses/
 │   │       ├── CoursesClient.tsx   # Course management
@@ -75,25 +97,36 @@ PartnerMatcher/
 │   ├── auth/callback/              # OAuth code exchange handler
 │   ├── api/auth/register/          # Dev-only admin register route (404 in prod)
 │   ├── api/v1/
-│   │   ├── ai/                     # Smart Connect draft-request + parse-goal
-│   │   ├── connections/            # US-08/09/10/11/12/13: send, list, cancel, respond, prevent duplicates
+│   │   ├── agent/                  # US-27: Study Buddy agent (NDJSON stream)
+│   │   ├── ai/                     # US-26: Smart Connect draft-request + parse-goal
+│   │   ├── connections/            # US-08–13 requests (US-09 duplicate guard, US-10 /sent);
+│   │   │                           #   [id]/messages, read, call (US-26); [id]/notes (US-27)
+│   │   ├── conversations/          # US-26: chat conversation list
 │   │   ├── favorites/              # US-17: add/remove favorite partners
-│   │   ├── matches/                # US-04/05/07: ranked partner search
-│   │   ├── matching-goals/         # US-01: create/update/delete matching goals
-│   │   └── matching-status/        # US-16: pause/resume visibility
+│   │   ├── matches/                # US-04/05/07 ranked search (+ US-14 recurring suggestions)
+│   │   ├── matching-goals/         # US-01 goals, US-02 availability, previews, US-26 topic-tags
+│   │   ├── matching-status/        # US-16: pause/resume visibility
+│   │   ├── me/sessions/            # US-18: list my study sessions
+│   │   ├── sessions/               # US-18: session detail + outcome reports
+│   │   ├── notifications/          # US-19: list + mark read
+│   │   └── verification/           # US-20: send link + confirm
 │   ├── globals.css                 # Tailwind v4 + CSS token system + keyframes
 │   └── layout.tsx                  # Root layout + ThemeProvider
 ├── lib/
 │   ├── supabase/                   # Browser, server, admin clients
 │   │   ├── client.ts               # createBrowserClient (Client Components)
 │   │   ├── server.ts               # createServerClient cookie-based (Server Components)
-│   │   └── admin.ts                # Service-role client (dev only, never browser)
+│   │   └── admin.ts                # Service-role client (server only, never browser)
 │   ├── auth/
 │   │   └── errors.ts               # classifySignInError() — maps Supabase errors to user copy
-│   ├── ai/                         # Server-only Gemini helper, request drafter, goal parser (+ client-safe goal-draft.ts)
-│   ├── matching/                   # Matching engine (US-01/04/05/07/16)
+│   ├── ai/                         # US-26/27: Gemini helper, request drafter, goal parser, session notes
+│   ├── agent/                      # US-27: Study Buddy loop, tools, Gemini session, HTTP handler
+│   ├── chat/                       # US-26: chat HTTP handlers + LiveKit call tokens
+│   ├── sessions/                   # US-18: session list/detail/outcome handlers + types
+│   ├── verification/               # US-20: token, institution domains, mailer (nodemailer), HTTP
+│   ├── matching/                   # Matching engine (US-01/04/05/07/14/16)
 │   │   ├── engine.ts               # rankCandidates(), scoring, urgency multiplier
-│   │   ├── http.ts                 # POST /api/v1/matches handler
+│   │   ├── http.ts                 # POST /api/v1/matches handler (+ recurring + verified badges)
 │   │   ├── information.ts          # Goal validation, field schemas
 │   │   ├── topic-tags.ts           # AI topic tags: sanitize, keyword fallback, similarity (client-safe)
 │   │   ├── topic-tagger.ts         # Server-only Gemini tagger with keyword fallback
@@ -105,26 +138,7 @@ PartnerMatcher/
 │   ├── availability/               # US-02: slot validation + CRUD
 │   └── onboarding/                 # Course save helper
 ├── middleware.ts                   # Session check + onboarding guard (every request)
-├── tests/                          # Node.js built-in test runner (tsx --test)
-│   ├── auth-callback.test.ts       # US-22: safeNext open-redirect, OAuth callback
-│   ├── auth-register.test.ts       # US-22: register route, duplicate email, prod guard
-│   ├── middleware-routing.test.ts  # US-22 / US-23: routing rules, all guard states
-│   ├── signin-errors.test.ts       # US-22: error message classification
-│   ├── availability-http.test.ts   # US-02: availability slot HTTP handler
-│   ├── availability-validation.test.ts  # US-02: time / timezone / day-of-week rules
-│   ├── matching.test.ts            # US-04 / US-05: matching engine logic
-│   ├── matching-http.test.ts       # US-04 / US-05: match API HTTP handler
-│   ├── matching-database.test.ts   # US-04 / US-05: RLS integration
-│   ├── matching-information.test.ts # US-01: goal creation validation
-│   ├── matching-status.test.ts     # US-16: pause/resume matching status
-│   ├── onboarding-courses.test.ts  # US-23: course upsert logic
-│   ├── connections.test.ts         # US-08: send connection request + eligibility
-│   ├── connections-duplicate.test.ts # US-09: duplicate pending request prevention
-│   ├── connections-sent.test.ts    # US-10: view sent connection requests
-│   ├── connections-cancel.test.ts  # US-12: cancel sent connection request
-│   ├── connections-respond.test.ts # US-13: accept/decline received request
-│   ├── topic-tags.test.ts          # AI topic tags: generation, fallback, related-topic matching
-│   └── ai-assist.test.ts           # Smart Connect drafts + goal from one sentence
+├── tests/                          # Node.js built-in test runner (tsx --test) — see Automated Tests
 ├── .github/workflows/
 │   ├── ci.yaml                     # Format → lint → build → typecheck on every push/PR
 │   └── merge-check.yaml            # Same checks after merging main (PR gate)
@@ -160,6 +174,8 @@ PartnerMatcher/
 | Auth & Database | Supabase (PostgreSQL 15 + RLS)          |
 | Realtime        | Supabase Realtime (chat, typing, reads) |
 | Video           | LiveKit (`@livekit/components-react`)   |
+| AI              | Google Gemini (`@google/genai`)         |
+| Email           | nodemailer over SMTP (US-20)            |
 | Sessions        | `@supabase/ssr` cookie-based sessions   |
 | Package manager | Bun                                     |
 | Linter          | ESLint (Next.js config)                 |
@@ -173,22 +189,27 @@ PartnerMatcher/
 
 ## Current Pages
 
-| Route                        | Description                                                                           |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| `/`                          | Landing page — hero, features, how-it-works, CTA, footer                              |
-| `/signin`                    | Two-column sign-in: GitHub/Google OAuth + email/password                              |
-| `/signup`                    | Registration with email or OAuth; confirmation-email sent state                       |
-| `/onboarding`                | 7-step wizard: university, major, year, study style, comm pref, timezone, courses     |
-| `/dashboard`                 | Dynamic layout — partner suggestions, stat tiles, right sidebar (calendar/profile)    |
-| `/profile`                   | Full profile editor with 4 sections + profile-completion sidebar card                 |
-| `/profile/courses`           | Add/remove courses with goal and semester                                             |
-| `/partners`                  | Create matching goals, search partners by course/exam/skill, send connection requests |
-| `/partners/profile/[goalId]` | Partner profile preview — courses, availability, shared overlap                       |
-| `/requests`                  | Received/sent connection requests with accept, decline, cancel and status badges      |
-| `/availability`              | Weekly availability slot manager — add/remove time slots                              |
-| `/messages`                  | One-to-one real-time chat with accepted partners; unread badges, read receipts        |
-| `/meet/[id]`                 | LiveKit video meeting with a partner — device check, grid view, screen share          |
-| `/auth/callback`             | OAuth code exchange — validates `next` param, redirects to dashboard or onboarding    |
+| Route                        | Description                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                          | Landing page — hero, features, how-it-works, CTA, footer                                                                                    |
+| `/signin`                    | Two-column sign-in: GitHub/Google OAuth + email/password                                                                                    |
+| `/signup`                    | Registration with email or OAuth; confirmation-email sent state                                                                             |
+| `/onboarding`                | 7-step wizard: university, major, year, study style, comm pref, timezone, courses                                                           |
+| `/dashboard`                 | Dynamic layout — partner suggestions, stat tiles, right sidebar (calendar/profile)                                                          |
+| `/profile`                   | Full profile editor with 4 sections + profile-completion sidebar card                                                                       |
+| `/profile/courses`           | Add/remove courses with goal and semester                                                                                                   |
+| `/partners`                  | Create matching goals (AI tags, goal from one sentence), search partners, Smart Connect requests, "Keep practicing together" banner (US-14) |
+| `/partners/profile/[goalId]` | Partner profile preview — courses, availability, shared overlap, verified badge                                                             |
+| `/requests`                  | Received/sent connection requests (US-10) with accept, decline, cancel, status badges, Message / Video call                                 |
+| `/availability`              | Redesigned (US-26) — per-goal weekly slots, stat tiles, add / edit / delete with validation                                                 |
+| `/sessions`                  | US-18 — study sessions from accepted requests; report whether each one took place                                                           |
+| `/notifications`             | US-19 — connection activity feed with All / Unread filter and "Mark all as read"                                                            |
+| `/groups`                    | US-21 — start or join a small study group (3–5 students) for a compatible goal                                                              |
+| `/messages`                  | US-26 — one-to-one real-time chat with accepted partners; US-27 ✨ Notes drawer                                                             |
+| `/meet/[id]`                 | US-26 — LiveKit video meeting with a partner — device check, grid view, screen share                                                        |
+| `/assistant`                 | US-27 — Study Buddy AI agent with live step trace and approve-before-send proposals                                                         |
+| `/verify-student`            | US-20 — confirm the emailed institutional-email link (works signed out)                                                                     |
+| `/auth/callback`             | OAuth code exchange — validates `next` param, redirects to dashboard or onboarding                                                          |
 
 ---
 
@@ -219,30 +240,40 @@ npm test   # or: bun run test
 
 Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. They require no production credentials and do not write to the team database.
 
-| Test file                               | Stories        | What it covers                                                                                                                                                                                                                                                                                                                                                                                      | Tests |
-| --------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| `tests/matching.test.ts`                | US-04, US-05   | Matching engine: topic, availability, location scoring; urgency multiplier; no-match empty result; self-exclusion; archived/private exclusion                                                                                                                                                                                                                                                       | 13    |
-| `tests/matching-http.test.ts`           | US-04, US-05   | POST /api/v1/matches: 200 ranked results; 401 unauthenticated; 404 unknown goal; 422 invalid input; capacity overflow                                                                                                                                                                                                                                                                               | 13    |
-| `tests/matching-database.test.ts`       | US-04, US-05   | RLS: owner reads own private goal; peer reads only listed goals; owner-only writes; ownership cannot be reassigned                                                                                                                                                                                                                                                                                  | 1     |
-| `tests/matching-information.test.ts`    | US-01          | Goal creation: valid submission saved; missing field returns validation error; unsupported value returns validation error                                                                                                                                                                                                                                                                           | 6     |
-| `tests/matching-status.test.ts`         | US-16          | PATCH /api/v1/matching-status: pause toggles visibility; 401 unauthenticated; 422 invalid body                                                                                                                                                                                                                                                                                                      | 4     |
-| `tests/availability-http.test.ts`       | US-02          | POST/DELETE availability slots: valid slot saved; missing field rejected; end ≤ start rejected; slot deleted; existing availability unchanged on error                                                                                                                                                                                                                                              | 15    |
-| `tests/availability-validation.test.ts` | US-02          | Time format validation; IANA timezone validation; day-of-week validation; slot cap enforcement                                                                                                                                                                                                                                                                                                      | 12    |
-| `tests/onboarding-courses.test.ts`      | US-23          | Course upsert: course saved and linked; zero-course submit blocked; duplicate retry reuses existing row                                                                                                                                                                                                                                                                                             | 2     |
-| `tests/auth-register.test.ts`           | US-22          | POST /api/auth/register: 201 on success with `email_confirm:true`; 400 on missing fields; 409 on duplicate email without leaking raw Supabase text; 404 production guard                                                                                                                                                                                                                            | 12    |
-| `tests/auth-callback.test.ts`           | US-22          | OAuth callback: `safeNext` open-redirect prevention (8 cases); `processCallback` happy path; missing/failed code redirects to signin without leaking internal error detail                                                                                                                                                                                                                          | 17    |
-| `tests/middleware-routing.test.ts`      | US-22, US-23   | Routing middleware: unauthenticated users blocked from `/dashboard` and `/onboarding`; not-yet-onboarded users redirected to `/onboarding`; onboarded users redirected away from auth and onboarding pages; prefix-matching edge cases                                                                                                                                                              | 20    |
-| `tests/signin-errors.test.ts`           | US-22          | `classifySignInError`: generic message for wrong credentials; unconfirmed email produces confirmation prompt; raw Supabase error text never shown to user                                                                                                                                                                                                                                           | 9     |
-| `tests/connections.test.ts`             | US-08          | `isEligibleCandidate` unit tests (10); POST /api/v1/connections: 201 with id/topic/times; 401 unauthenticated; 404 goal not found; 422 missing/invalid fields, ineligible candidate; 409 duplicate                                                                                                                                                                                                  | 32    |
-| `tests/connections-duplicate.test.ts`   | US-09          | POST /api/v1/connections duplicate-pending checks: 409 on identical pending request; 201 when none exists; 201 for a different session, a different time window, or a different candidate; 201 after a prior declined/cancelled request; 409 race fallback on insert-time unique violation; INSERT persists `goal_id`/`candidate_goal_id`                                                           | 9     |
-| `tests/connections-sent.test.ts`        | US-10          | GET /api/v1/connections/sent: each request includes recipient, topic, proposed time, date, and status; results scoped to the signed-in sender only (isolation verified across two different users); results ordered newest-first; every status shown, not just pending; empty list returns `[]` not an error; DB error returns 503                                                                  | 10    |
-| `tests/connections-cancel.test.ts`      | US-12          | PATCH /api/v1/connections/[id]: cancel own sent request; 401 unauthenticated; 404 not found; 403 cancel another user's request; 409 already-terminal status                                                                                                                                                                                                                                         | 21    |
-| `tests/connections-respond.test.ts`     | US-13          | PATCH /api/v1/connections/[id] accept/decline: accept updates status to accepted; decline updates to rejected; 401 unauthenticated; 403 cannot respond to own request; 404 not found; 409 already responded                                                                                                                                                                                         | 14    |
-| `tests/topic-tags.test.ts`              | AI tags        | Tag sanitizing, keyword fallback, Dice similarity; Gemini tagger failure/block/junk falls back to keywords; save sends tags in RPC payload; reviewed tags re-sanitized; preview endpoint 401/422/429/200; related vs exact ranking; tags never cross courses; `or()` search filter; connection eligibility via shared tag                                                                           | 25    |
-| `tests/partner-chat.test.ts`            | Chat, meetings | Conversations 401/names/unread totals; thread visible to participants only (404), ascending pages, `has_more`, partner read marker; send needs accepted connection (409), non-empty ≤2000-char body (422), rate limit (429), body normalized and sent as caller; read marker upsert; LiveKit token refused for strangers/closed/unconfigured, grants exactly one room, `announce` posts a call card | 14    |
-| `tests/partner-chat-database.test.ts`   | Chat, meetings | Real Postgres RLS: only participants read messages; no sending on pending/cancelled, no sender spoofing, no outsiders; messages immutable and length-checked; per-user read markers; `list_conversations` unread counts and accepted-only                                                                                                                                                           | 1     |
+| Test file                                     | Stories        | What it covers                                                                                                                                                                                                                                                                                                                                                                                      | Tests |
+| --------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `tests/matching.test.ts`                      | US-04/05/07    | Matching engine: topic, availability, location scoring; urgency multiplier; practice-partner weights; no-match empty result; self-exclusion; archived/private exclusion                                                                                                                                                                                                                             | 17    |
+| `tests/matching-http.test.ts`                 | US-04/05/14/15 | POST /api/v1/matches: 200 ranked results; 401 unauthenticated; 404 unknown goal; 422 invalid input; capacity overflow; paused-goal check (US-15); **US-14** recurring suggestions only for eligible matches with ≥2 confirmed sessions, `recurring_unavailable` fallback                                                                                                                            | 18    |
+| `tests/matching-database.test.ts`             | US-04, US-05   | RLS: owner reads own private goal; peer reads only listed goals; owner-only writes; ownership cannot be reassigned                                                                                                                                                                                                                                                                                  | 1     |
+| `tests/matching-information.test.ts`          | US-01          | Goal creation: valid submission saved; missing field returns validation error; unsupported value returns validation error                                                                                                                                                                                                                                                                           | 6     |
+| `tests/matching-status.test.ts`               | US-16          | PATCH /api/v1/matching-status: pause toggles visibility; 401 unauthenticated; 422 invalid body                                                                                                                                                                                                                                                                                                      | 4     |
+| `tests/availability-http.test.ts`             | US-02          | POST/DELETE availability slots: valid slot saved; missing field rejected; end ≤ start rejected; slot deleted; existing availability unchanged on error                                                                                                                                                                                                                                              | 15    |
+| `tests/availability-validation.test.ts`       | US-02          | Time format validation; IANA timezone validation; day-of-week validation; slot cap enforcement                                                                                                                                                                                                                                                                                                      | 12    |
+| `tests/onboarding-courses.test.ts`            | US-23          | Course upsert: course saved and linked; zero-course submit blocked; duplicate retry reuses existing row                                                                                                                                                                                                                                                                                             | 2     |
+| `tests/auth-register.test.ts`                 | US-22          | POST /api/auth/register: 201 on success with `email_confirm:true`; 400 on missing fields; 409 on duplicate email without leaking raw Supabase text; 404 production guard                                                                                                                                                                                                                            | 12    |
+| `tests/auth-callback.test.ts`                 | US-22          | OAuth callback: `safeNext` open-redirect prevention (8 cases); `processCallback` happy path; missing/failed code redirects to signin without leaking internal error detail                                                                                                                                                                                                                          | 17    |
+| `tests/middleware-routing.test.ts`            | US-22, US-23   | Routing middleware: unauthenticated users blocked from `/dashboard` and `/onboarding`; not-yet-onboarded users redirected to `/onboarding`; onboarded users redirected away from auth and onboarding pages; prefix-matching edge cases                                                                                                                                                              | 20    |
+| `tests/signin-errors.test.ts`                 | US-22          | `classifySignInError`: generic message for wrong credentials; unconfirmed email produces confirmation prompt; raw Supabase error text never shown to user                                                                                                                                                                                                                                           | 9     |
+| `tests/connections.test.ts`                   | US-08          | `isEligibleCandidate` unit tests; POST /api/v1/connections: 201 with id/topic/times; 401 unauthenticated; 404 goal not found; 422 missing/invalid fields, ineligible candidate; 409 duplicate                                                                                                                                                                                                       | 48    |
+| `tests/connections-duplicate.test.ts`         | US-09          | POST /api/v1/connections duplicate-pending checks: 409 on identical pending request; 201 when none exists; 201 for a different session, a different time window, or a different candidate; 201 after a prior declined/cancelled request; 409 race fallback on insert-time unique violation; INSERT persists `goal_id`/`candidate_goal_id`                                                           | 9     |
+| `tests/connections-sent.test.ts`              | US-10          | GET /api/v1/connections/sent: each request includes recipient, topic, proposed time, date, and status; results scoped to the signed-in sender only (isolation verified across two different users); results ordered newest-first; every status shown, not just pending; empty list returns `[]` not an error; DB error returns 503                                                                  | 10    |
+| `tests/connections-cancel.test.ts`            | US-12          | PATCH /api/v1/connections/[id]: cancel own sent request; 401 unauthenticated; 404 not found; 403 cancel another user's request; 409 already-terminal status                                                                                                                                                                                                                                         | 12    |
+| `tests/connections-respond.test.ts`           | US-13          | PATCH /api/v1/connections/[id] accept/decline: accept updates status to accepted; decline updates to rejected; 401 unauthenticated; 403 cannot respond to own request; 404 not found; 409 already responded                                                                                                                                                                                         | 14    |
+| `tests/topic-tags.test.ts`                    | US-26          | Tag sanitizing, keyword fallback, Dice similarity; Gemini tagger failure/block/junk falls back to keywords; save sends tags in RPC payload; reviewed tags re-sanitized; preview endpoint 401/422/429/200; related vs exact ranking; tags never cross courses; `or()` search filter; connection eligibility via shared tag                                                                           | 25    |
+| `tests/ai-assist.test.ts`                     | US-26          | Smart Connect: drafts pick only real shared windows, template fallback, no names sent to Gemini, 404 when no longer a match; goal from one sentence: AI output normalized and validated, `filled` / `issues`, 503 without a key, 422 / 429                                                                                                                                                          | 18    |
+| `tests/partner-chat.test.ts`                  | US-26          | Conversations 401/names/unread totals; thread visible to participants only (404), ascending pages, `has_more`, partner read marker; send needs accepted connection (409), non-empty ≤2000-char body (422), rate limit (429), body normalized and sent as caller; read marker upsert; LiveKit token refused for strangers/closed/unconfigured, grants exactly one room, `announce` posts a call card | 14    |
+| `tests/partner-chat-database.test.ts`         | US-26          | Real Postgres RLS: only participants read messages; no sending on pending/cancelled, no sender spoofing, no outsiders; messages immutable and length-checked; per-user read markers; `list_conversations` unread counts and accepted-only                                                                                                                                                           | 1     |
+| `tests/agent.test.ts`                         | US-27          | Study Buddy: tool loop bounded (6 steps, 4 calls/step); read tools run as the user; action tools only _propose_; proposed times come from shared windows; NDJSON events; 401 / 422 / 429 / 503 `AI_UNAVAILABLE`                                                                                                                                                                                     | 15    |
+| `tests/session-notes.test.ts`                 | US-27          | AI session notes: anonymised transcript (Student A / B), template fallback, author-only delete, 409 `CHAT_CLOSED`, 422 `NOTES_TOO_LONG` / `NOT_ENOUGH_CONTENT`, 429                                                                                                                                                                                                                                 | 9     |
+| `tests/session-notes-database.test.ts`        | US-27          | Real Postgres RLS: both participants read notes; insert only as yourself on an accepted connection; author-only delete; notes immutable                                                                                                                                                                                                                                                             | 1     |
+| `tests/session-outcomes-http.test.ts`         | US-18          | Session list/detail/outcome handlers: participant access, invalid filters (422), early or duplicate reports (409), shared `outcome_status`                                                                                                                                                                                                                                                          | 2     |
+| `tests/study-sessions-database.test.ts`       | US-18, US-14   | Real Postgres: accepting a request creates exactly one session; one report per participant; agree → `completed` / `not_completed`, disagree → `needs_verification`; `recurring_practice_partners` counts only completed same-skill sessions for discoverable, unpaused profiles                                                                                                                     | 2     |
+| `tests/student-verification.test.ts`          | US-20          | Send link: domain rules (known institutions, departmental vs alumni subdomains, academic fallback), AC3 mismatch stores nothing, cool-down and daily limit, SMTP vs console delivery, 503 in production without SMTP; confirm: invalid / expired / reused tokens                                                                                                                                    | 10    |
+| `tests/student-verification-database.test.ts` | US-20          | Real Postgres RLS: read own row without `token_hash`; no self-verification; single-use, expiring tokens (service role only); one mailbox → one account; badge lookup exposes only the domain and only for the current university                                                                                                                                                                    | 1     |
 
-**Total: 283 passing tests.** All tests cover at least one error, edge, or permission case as required by the definition of done.
+**Total: 324 passing tests across 28 files** (`npm test`, verified 2026-12-01). All tests cover at least one error, edge, or permission case as required by the definition of done.
+
+> **Coverage gaps:** US-19 (activity notifications) and US-21 (small group study sessions) shipped without automated tests; they were verified manually. Adding a PGlite test for the `create_connection_notification()` trigger and for `create_study_group` / `join_study_group` (capacity, eligibility, idempotent join) is the next testing task.
 
 ---
 
@@ -250,14 +281,29 @@ Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. Th
 
 Apply migrations once to the team Supabase project via the SQL Editor or reviewed CLI workflow. Do not replay a manually applied migration.
 
-| Migration file                                            | Applied    | What it does                                                                                                                                                                                    |
-| --------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `20261101014529_course_assignment_matching.sql`           | 2026-10-31 | Creates matching tables, RLS policies, atomic goal-creation RPC                                                                                                                                 |
-| `20261101020059_onboarding_course_insert.sql`             | 2026-10-31 | Adds authenticated INSERT permission for course catalog entries; duplicate retries reuse existing IDs                                                                                           |
-| `20261111000000_us08_connection_requests.sql`             | 2026-11-11 | Extends `connections` with `session_topic`, `proposed_start`, `proposed_end`; adds end-after-start check constraint                                                                             |
-| `20261125000000_us09_duplicate_connection_prevention.sql` | 2026-11-25 | Adds `goal_id`/`candidate_goal_id` to `connections`; replaces blanket `UNIQUE (requester_id, receiver_id)` with a partial unique index scoped to pending requests per session                   |
-| `20261126000000_ai_topic_tags.sql`                        | pending    | Adds `matching_goals.topic_tags` (≤8 kebab-case tags, GIN index) with keyword backfill for course goals; `create_matching_goal` stores tags; pause check accepts shared-tag matches             |
-| `20261128000000_partner_chat.sql`                         | pending    | Adds `connection_messages` + `connection_reads` with participant-only RLS (send only on accepted connections, immutable messages), `list_conversations()` RPC, and Realtime publication entries |
+All 17 files live in `supabase/migrations/` and must be applied **in filename order**. Each is wrapped in a transaction.
+
+| Migration file                                                   | Sprint · Story   | Applied    | What it does                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ---------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `20261101014529_course_assignment_matching.sql`                  | 3 · US-01/04     | 2026-10-31 | Creates matching tables, RLS policies, atomic goal-creation RPC                                                                                                                                        |
+| `20261101020059_onboarding_course_insert.sql`                    | 3 · US-23        | 2026-10-31 | Adds authenticated INSERT permission for course catalog entries; duplicate retries reuse existing IDs                                                                                                  |
+| `20261102090000_us01_matching_information.sql`                   | 3 · US-01        | †          | Adds `category`, `subject_or_skill`, `proficiency_level` and version-2 goal information to `matching_goals`; legacy rows stay version 1                                                                |
+| `20261111000000_us08_connection_requests.sql`                    | 3 · US-08        | 2026-11-11 | Extends `connections` with `session_topic`, `proposed_start`, `proposed_end`; adds end-after-start check constraint                                                                                    |
+| `20261112090000_us07_us16_exam_pause.sql`                        | 3 · US-06/07/16  | †          | Adds `profiles.matching_paused`; paused students' goals are hidden from new searches/requests; `matching_goal_is_paused()` helper                                                                      |
+| `20261113000000_us17_favorite_partners.sql`                      | 3 · US-17        | †          | Adds `favorite_partners` + RLS                                                                                                                                                                         |
+| `20261114230330_us06_exam_preparation.sql`                       | 3 · US-06        | †          | Adds `exam_date`, `prep_start`, `prep_end` to `matching_goals`; `create_matching_goal` stores them                                                                                                     |
+| `20261115213000_us16_pause_authorization.sql`                    | 3 · US-16        | †          | Hardens `matching_goal_is_paused()` to reveal a paused state only for candidates eligible for one of the caller's goals                                                                                |
+| `20261118000000_us12_connection_cancelled_status.sql`            | 3 · US-12        | †          | Adds the `cancelled` connection status                                                                                                                                                                 |
+| `20261125000000_us09_duplicate_connection_prevention.sql`        | **5 · US-09**    | 2026-11-25 | Adds `goal_id`/`candidate_goal_id` to `connections`; replaces blanket `UNIQUE (requester_id, receiver_id)` with a partial unique index scoped to pending requests per session                          |
+| `20261126000000_ai_topic_tags.sql`                               | **5 · US-26**    | pending    | Adds `matching_goals.topic_tags` (≤8 kebab-case tags, GIN index) with keyword backfill for course goals; `create_matching_goal` stores tags; pause check accepts shared-tag matches                    |
+| `20261127180000_us21_group_study_sessions.sql`                   | **5 · US-21**    | pending    | Adds `study_groups` (capacity 3–5) + `study_group_members`, member-count trigger, `create_study_group()` / `join_study_group()` RPCs, read-only RLS                                                    |
+| `20261128000000_partner_chat.sql`                                | **5 · US-26**    | pending    | Adds `connection_messages` + `connection_reads` with participant-only RLS (send only on accepted connections, immutable messages), `list_conversations()` RPC, and Realtime publication entries        |
+| `20261129000000_session_notes.sql`                               | **5 · US-27**    | pending    | Adds `session_notes` with participant read, author-only insert (accepted connections) and delete                                                                                                       |
+| `20261129032746_us18_study_sessions_us14_recurring_partners.sql` | **5 · US-18/14** | †          | Adds `study_sessions` (created by a trigger when a request is accepted; backfills earlier accepted requests) + `session_outcomes`, `record_session_outcome()` and `recurring_practice_partners()` RPCs |
+| `20261130000000_us19_activity_notifications.sql`                 | **5 · US-19**    | †          | Adds the `create_connection_notification()` trigger: notifications for new, accepted, declined and cancelled requests                                                                                  |
+| `20261201000000_us20_student_verification.sql`                   | **5 · US-20**    | pending    | Adds `student_verifications` (read-own RLS, no client writes), `verified_students()` and `confirm_student_verification()` (service role only)                                                          |
+
+† Applied by a teammate or not yet recorded here — check **Supabase → Database → Migrations** (or `supabase migration list`) before running it. Never replay a migration that is already applied.
 
 **Candidate capacity:** supports 999 eligible goals; requests 1 000 to detect overflow, matching the default Supabase Data API row cap. Lower project caps require lowering both application limits.
 
@@ -416,23 +462,53 @@ This page previously used no CSS-variable theming (plain borders, transparent ba
 - Pending-count badge → `var(--brand)` / `var(--brand-fg)` when inactive (was `#6366f1` / `#fff`).
 - **Bug fix**: `window.location.hash = v` was assigned inside a `switchView` event handler — a React immutability lint error. Moved to a `useEffect` keyed on `view`, skipping the initial mount via a `useRef` sentinel so it does not rewrite the hash that drove the initial tab state. Added `useRef` to the React import.
 
-### Sprint 5 — Duplicate Connection Request Prevention & Sent Request Visibility
+### Sprint 5 — Smarter Requests, AI Assistance, Collaboration, Sessions & Trust
 
-**Version 0.8.0 → 0.8.1**
+**Version 0.8.0 → 0.13.1 · 2026-11-25 → 2026-12-01**
 
-| Story | What shipped                                                                                                                                                                                                                                                                  |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| US-09 | Prevent duplicate pending connection requests for the same proposed session — same candidate goal (course/skill/topic/assignment/exam) and same proposed time window; a different session, a different candidate, or a prior declined/cancelled request are all still allowed |
-| US-10 | View sent connection requests — each shows the recipient, proposed topic, proposed time, request date, and current status; a student sees only the requests they sent; an empty list renders a clear "no sent requests yet" message instead of an error                       |
+Sprint 5 takes PartnerMatcher from "find a partner and send a request" to the full study loop: find a partner (with AI help), talk and meet inside the app, record whether the session happened, get notified about activity, study in small groups, get suggested the partners you keep practicing with, and prove you are a real student.
+
+#### Sprint 5 user stories
+
+| Story    | Title                                                                                  | Owner      | Version(s)   | Status |
+| -------- | -------------------------------------------------------------------------------------- | ---------- | ------------ | ------ |
+| US-09    | Prevent duplicate connection requests                                                  | Vyom Raval | 0.8.0        | ✅     |
+| US-10    | View sent connection requests                                                          | Vyom Raval | 0.8.1        | ✅     |
+| US-26 🆕 | AI Topic Tags, Gemini Assist, Partner Chat & Video Meetings, and Availability Redesign | Vyom Raval | 0.9.0–0.12.1 | ✅     |
+| US-27 🆕 | Study Buddy AI Agent and AI Meeting Notes                                              | Vyom Raval | 0.12.0       | ✅     |
+| US-14    | Suggest a recurring practice partner                                                   | Kai Wu     | 0.12.1       | ✅     |
+| US-18    | Record session outcome                                                                 | Kai Wu     | 0.12.1       | ✅     |
+| US-19    | Receive activity notifications                                                         | Bavan B    | 0.12.1       | ✅     |
+| US-20    | Verify student identity                                                                | Vyom Raval | 0.13.0       | ✅     |
+| US-21    | Create a small group study session                                                     | chicream   | 0.12.1       | ✅     |
+
+US-26 and US-27 are new stories added to the backlog during this sprint.
+
+**Sprint 5 at a glance:** 9 stories · 8 new migrations · 7 new pages · 20 new API endpoints · test suite now **324 tests in 28 files**.
+
+---
+
+#### US-09 — Prevent duplicate connection requests
+
+A second identical pending request for the same candidate goal (course / skill / topic / assignment / exam) and the same proposed time window is rejected. A different session, a different candidate, or a prior declined/cancelled request is still allowed.
 
 - Replaced the old blanket `UNIQUE (requester_id, receiver_id)` constraint on `connections` (which blocked _any_ second request between two users, forever) with `goal_id`/`candidate_goal_id` columns plus a partial unique index, `idx_connections_unique_pending_session`, scoped to `WHERE status = 'pending'`. See [`docs/database.md`](docs/database.md) and migration `20261125000000_us09_duplicate_connection_prevention.sql`.
 - `sendConnectionRequest()` in `lib/connections/http.ts` now runs an explicit pre-insert check for an identical pending request and returns `409 DUPLICATE_REQUEST` with a clear message; a Postgres `23505` unique-violation on INSERT (a concurrent race past that check) falls back to the same response.
+- On `/partners`, the **Send request** button stays available while a request is pending or after one was declined (a different session is always reachable), and declined requests show a distinct "Declined" chip.
+- 9 new tests: `connections-duplicate.test.ts` (AC1–AC5, the insert-time `23505` race, and `goal_id`/`candidate_goal_id` persisted on insert).
+
+#### US-10 — View sent connection requests
+
+The **Sent** tab on `/requests` shows every request the student created — recipient, proposed topic, proposed time, request date and current status. A student only ever sees their own sent requests, and an empty list shows "No sent requests yet" instead of an error.
+
 - `getSentRequests()` (US-10, `GET /api/v1/connections/sent`) already shipped behind US-11's "sent" tab but had no dedicated tests or story attribution; it is now explicitly documented against US-10's own acceptance criteria, including an isolation test proving one student never sees another student's sent requests — not just that a `requester_id` filter is present.
-- 9 new tests: `connections-duplicate.test.ts`. 10 tests extracted/strengthened into a dedicated `connections-sent.test.ts` (moved out of `connections-cancel.test.ts`, which had carried them mislabeled as "US-12") — total now **225 tests**.
+- 10 tests extracted/strengthened into a dedicated `connections-sent.test.ts` (moved out of `connections-cancel.test.ts`, which had carried them mislabeled as "US-12") — total after US-09 + US-10: **225 tests**.
 
-### Sprint 5b — AI Topic Tags
+#### US-26 🆕 — AI Topic Tags, Gemini Assist, Partner Chat & Video Meetings, and Availability Redesign
 
-**Version 0.9.0**
+A new story covering four related improvements to finding, contacting and meeting a partner. All AI calls use Google Gemini (`@google/genai`, `gemini-3.8-flash` by default) through one shared server-only helper (`lib/ai/gemini.ts`) with JSON-schema structured output, a low thinking level and an 8–15 s timeout. Every AI feature has a deterministic fallback, so nothing in the app depends on the AI being up.
+
+##### 1. AI Topic Tags (v0.9.0)
 
 Course-topic goals are now tagged with normalized concept tags, so classmates who describe the same material differently ("Graph algorithms – BFS/DFS" vs "Graph traversal") still match.
 
@@ -441,33 +517,148 @@ Course-topic goals are now tagged with normalized concept tags, so classmates wh
 - **Related-topic matching** — same institution and course, plus exact topic **or** at least one shared tag. Exact topics score 100 on the topic component; related topics score 40–95 by tag overlap (Dice coefficient), so exact matches always rank first. Match cards show an **Exact topic** or **Related topic** badge with the shared tags.
 - **Consistent eligibility** — connection requests and the paused-status check accept the same shared-tag rule as search.
 - **New API** — `POST /api/v1/matching-goals/topic-tags` (auth required, per-user rate limit 12/min, `private, no-store`).
-- Migration `20261126000000_ai_topic_tags.sql`; 25 new tests in `topic-tags.test.ts` plus real-Postgres migration checks in `matching-database.test.ts` — total now **250 tests**.
+- Migration `20261126000000_ai_topic_tags.sql`; 25 new tests in `topic-tags.test.ts` plus real-Postgres migration checks in `matching-database.test.ts`.
 
-### Sprint 6 — Partner Chat & Live Meetings
+##### 2. Gemini Assist — Smart Connect & Goal from One Sentence (v0.10.0)
 
-**Version 0.11.0**
+- **Smart Connect** — **Draft for me** on the Send request modal. Gemini proposes a session topic, picks one of the real shared free windows (by index, so it can never invent a time), a duration and a short friendly message. Clickable "Times you are both free" chips let the student switch windows. Everything stays editable, and sending still runs every US-08 / US-09 check. No names are sent to Gemini; the greeting is added server-side. `POST /api/v1/ai/draft-request`.
+- **Goal from one sentence** — a "Describe your goal" box above the goal form, e.g. _"I need a partner for CS-GY 6083 HW3, due Friday, free weekday evenings EST"_. Gemini extracts category, course, assignment, due/exam dates, timezone and weekly availability; the output is treated as untrusted input, normalized and checked by the unchanged goal validators, and the form shows what was filled and what is still missing. `POST /api/v1/ai/parse-goal`.
+- The AI provider moved from Claude to Gemini for all AI features (`GEMINI_API_KEY`, optional `GEMINI_MODEL`).
+- 18 new tests in `ai-assist.test.ts`.
+
+##### 3. Partner Chat & Video Meetings (v0.11.0)
 
 Accepted partners can now talk and meet without leaving PartnerMatcher.
 
-- **Chat** (`/messages`) — real-time one-to-one messaging with unread badges, read receipts, typing indicator and paginated history; only accepted connections can message, enforced by both the API and RLS.
-- **Video meetings** (`/meet/[id]`) — LiveKit rooms per connection with a device check, grid/focus layouts and screen share. The server signs 2-hour single-room tokens; starting a call drops a **Join** card into the chat.
-- **Setup** — apply `20261128000000_partner_chat.sql`, make sure Realtime is enabled for the project, and set `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` (a free LiveKit Cloud project works). Without LiveKit keys, chat works and calls return a clear 503.
-- 15 new tests — total **283 tests**.
+- **Chat** (`/messages`) — real-time one-to-one messaging through Supabase Realtime: conversation list with search and unread badges, day separators, "Seen" receipts, typing indicator (broadcast, carries no content), "Load earlier messages", 2000-character limit, 30 messages/min. Only accepted connections can message — enforced by both the API and RLS — and closed connections become read-only.
+- **Video meetings** (`/meet/[id]`) — LiveKit rooms per connection with a camera/mic device check, grid/focus layouts, screen share and in-call chat. The server signs 2-hour tokens for exactly one room (`pm-connection-<id>`) and no admin grants. Starting a call drops a **Join** card into the chat.
+- **Entry points** — "Messages" in the sidebar with a live unread badge; **Message** and **Video call** on accepted requests in `/requests`; **Video call** in each chat header.
+- Migration `20261128000000_partner_chat.sql` (`connection_messages`, `connection_reads`, `list_conversations()`, Realtime publication). Without LiveKit keys, chat still works and calls return `503 CALL_UNAVAILABLE`.
+- 15 new tests in `partner-chat.test.ts` and `partner-chat-database.test.ts`.
 
-### Sprint 7 — Study Buddy agent & AI session notes
+##### 4. Availability Redesign (v0.12.1)
 
-**Version 0.12.0**
+`app/availability/AvailabilityClient.tsx` was rebuilt to match the rest of the app and to manage availability **per learning goal**:
 
-- **Study Buddy** (`/assistant`) is an agentic AI assistant.
-  - You describe what you want. Gemini plans it and calls PartnerMatcher's own tools through function calling: your goals, matching, Smart Connect drafts, requests and session notes. Each step is shown live.
-  - Partner requests and chat messages are only _proposed_. You edit and approve each one before anything is sent.
-  - Tools run as you, so RLS and the existing checks still apply.
-- **AI session notes**: a **✨ Notes** drawer in every chat.
-  - Gemini summarises the chat, plus what you covered on the call, into a summary, action items and a plan for the next session.
-  - Both partners see the notes, and Study Buddy uses them to plan the next session.
-  - Names are never sent to the model.
-- **Setup**: apply `20261129000000_session_notes.sql`. Both features use the existing `GEMINI_API_KEY`. Without it, Study Buddy shows a notice and session notes fall back to template summaries.
-- 24 new tests — total **307 tests**.
+- Breadcrumb header, theme toggle, and a **Learning goal** picker (tab list) to switch between goals.
+- Stat tiles: **Weekly slots**, **Hours / week** and **Days covered (N/7)**.
+- Slots grouped by day, each with **Edit this slot** and delete actions.
+- An **Add a time slot** / **Edit time slot** form with a timezone list and inline validation (e.g. "End time must be after start time.").
+- Clear states: loading skeleton, "Create a learning goal first" empty state, and success messages ("Availability added / updated / deleted.").
+- Uses the existing US-02 API (`/api/v1/matching-goals/[goalId]/availability[/slotId]`) and validators, so the existing availability tests still apply.
+
+#### US-27 🆕 — Study Buddy AI Agent and AI Meeting Notes (v0.12.0)
+
+- **Study Buddy** (`/assistant`, sidebar "Study Buddy") — an agentic assistant built on Gemini function calling.
+  - The student states a goal ("find me a partner for Big Data and suggest a time"). Gemini plans the steps and calls PartnerMatcher's own tools in a loop, bounded to 6 steps and 4 calls per step.
+  - Read tools: `list_my_goals`, `find_matches`, `draft_request` (Smart Connect), `list_my_connections`, `get_session_notes`. Each wraps an existing handler and runs with the student's own Supabase client, so RLS, validation and rate limits still apply.
+  - Action tools only **propose**: `propose_connection_request` and `propose_message` return approval cards, and nothing is sent until the student edits and clicks **Approve & send**.
+  - Live step trace: each tool call streams to the page as NDJSON with its name, status, a short result and its duration.
+  - Prompt-injection safety: other students' text is treated as data, user ids are never shown to the model, and nothing is sent without approval.
+- **AI meeting notes** — a **✨ Notes** drawer in every chat.
+  - Gemini summarises the last 80 messages, plus optional notes about the video call, into a title, summary, topics, action items (owner: You / partner / Both) and a plan for the next session.
+  - The transcript uses "Student A" and "Student B", never names or ids. If the AI fails, template notes are saved instead.
+  - Both partners see the notes; only the author can delete them; leaving a video call opens the drawer automatically. Study Buddy reads past notes to plan the next session.
+- New API: `POST /api/v1/agent`, `GET|POST /api/v1/connections/[id]/notes`, `DELETE /api/v1/connections/[id]/notes/[noteId]`.
+- Migration `20261129000000_session_notes.sql`. Without `GEMINI_API_KEY`, Study Buddy shows a notice and notes fall back to templates.
+- 25 new tests in `agent.test.ts`, `session-notes.test.ts` and `session-notes-database.test.ts`.
+
+#### US-18 — Record session outcome (v0.12.1)
+
+After a scheduled session ends, each participant reports whether it actually took place.
+
+- **Sessions are created automatically**: when a request with a proposed start and end is accepted, a trigger creates one `study_sessions` row (the migration also backfills earlier accepted requests). The practice subject is snapshotted so later goal edits don't rewrite history.
+- **`/sessions`** (sidebar "Study Sessions") lists the student's sessions with a status badge. After the end time, a "Did this session take place?" form records Yes / No ("Submit outcome").
+- **Outcome status**: one report → `awaiting_other`; both yes → `completed`; both no → `not_completed`; disagreement → `needs_verification` ("The two reports disagree."). Each participant can report once; reports are immutable.
+- All writes go through the `record_session_outcome()` RPC, which returns clear errors: `SESSION_NOT_FOUND` (404), `SESSION_NOT_ENDED` / `OUTCOME_ALREADY_RECORDED` (409), `INVALID_OUTCOME` (422).
+- New API: `GET /api/v1/me/sessions` (paginated, `outcome_status` filter), `GET /api/v1/sessions/[id]`, `POST /api/v1/sessions/[id]/outcomes`.
+- RLS: participants read their sessions; each student reads only their own outcome rows; no direct client writes.
+- Migration `20261129032746_us18_study_sessions_us14_recurring_partners.sql` (shared with US-14). Tests: `study-sessions-database.test.ts` (2) and `session-outcomes-http.test.ts` (2).
+
+#### US-14 — Suggest a recurring practice partner (v0.12.1)
+
+For skill / language practice goals, partners you have practiced with successfully are suggested again.
+
+- `POST /api/v1/matches` accepts `include_recurring: true` and returns `recurring_suggestions` (candidate goal id → completed session count).
+- A partner qualifies only if they are a current match with shared weekly availability, both profiles are discoverable and not paused, and the two of you have **at least 2 completed** (US-18) sessions on the same skill.
+- The match card shows a dismissible **Keep practicing together** banner: "You completed N {skill} sessions together…".
+- If the history lookup fails, ordinary matches still load and `recurring_unavailable: true` is returned.
+- Backed by the `recurring_practice_partners(goal_id)` RPC in the same migration as US-18.
+
+#### US-19 — Receive activity notifications (v0.12.1)
+
+- A database trigger (`create_connection_notification()`, security definer) writes a notification whenever connection activity happens:
+
+  | Event               | Who is notified | Type                                     |
+  | ------------------- | --------------- | ---------------------------------------- |
+  | New pending request | Receiver        | `connection_request`                     |
+  | Request accepted    | Requester       | `connection_accepted`                    |
+  | Request declined    | Requester       | `connection_rejected`                    |
+  | Request cancelled   | Receiver        | `system` (`event: connection_cancelled`) |
+
+  Each carries `metadata = { connection_id, actor_id, event }`, so the app never writes notifications from the browser.
+
+- **`/notifications`** (sidebar "Notifications"): grouped by Today / Yesterday / This week / Earlier, **All / Unread** filter, per-type labels and actions (e.g. "Review request", "Find other partners"), refresh, **Mark all as read**, and friendly empty states ("You're all caught up!").
+- New API: `GET /api/v1/notifications` (newest 50) and `PATCH /api/v1/notifications/[id]` (mark read; 404 if not yours).
+- Migration `20261130000000_us19_activity_notifications.sql`.
+
+#### US-20 — Verify student identity (v0.13.0)
+
+- **Student verification card** on `/profile`: enter your institutional email and receive a single-use link valid for 1 hour (AC1). Addresses outside your institution's domains are rejected and nothing is stored (AC3). Resend has a 60 s cool-down and a limit of 5 emails per day.
+- **`/verify-student`** confirms the link (works signed out). A **Confirm verification** button — not the page load — consumes the token, so email link scanners can't use it up (AC2).
+- **Verified student badge** (`VerifiedBadge`) on the profile card, partner match cards and partner profiles. A badge counts only while the profile's university still matches the verified institution.
+- Domain rules: known institutions must use their own domains (departmental subdomains like `stern.nyu.edu` allowed, alumni subdomains rejected); others need an academic domain (`.edu`, `.edu.xx`, `.ac.xx`).
+- Security: only a SHA-256 hash of the token is stored; students can read their own row (without the hash) but never write it; confirmation runs as the service role; one mailbox can verify only one account.
+- Email is sent by the app over SMTP with nodemailer — the team uses Gmail (`smtp.gmail.com:465`) with an App Password. In development without SMTP, the link is printed to the server log; in production a missing SMTP config returns `503 EMAIL_NOT_CONFIGURED`.
+- New API: `GET|POST /api/v1/verification`, `POST /api/v1/verification/confirm`. Migration `20261201000000_us20_student_verification.sql`.
+- 11 new tests in `student-verification.test.ts` and `student-verification-database.test.ts`.
+
+#### US-21 — Create a small group study session (v0.12.1)
+
+- **`/groups`** — "Small group study sessions": pick one of your listed goals and **Create group (max 5)**, or browse **Open study groups** and **Join group** (a full group shows "Group full").
+- Groups hold **3–5** students (default 5); `participant_count` is kept in sync by a trigger.
+- Joining is only allowed for compatible goals: same category and subject (plus exam date) for exam-prep and skill-practice goals; otherwise same mode, institution and course code plus the same assignment or topic (normalized).
+- `create_study_group()` / `join_study_group()` RPCs lock the group row so two students can't take the last seat, and re-joining is idempotent. Errors: `GROUP_GOAL_NOT_ELIGIBLE`, `GROUP_NOT_FOUND`, `GROUP_FULL`, `GROUP_NOT_ELIGIBLE`.
+- RLS: any signed-in student can read groups; members see only their own membership rows; no direct writes (RPCs only); anonymous access revoked.
+- Migration `20261127180000_us21_group_study_sessions.sql`. `/groups` has no sidebar entry yet — open it directly.
+
+#### Other Sprint 5 changes
+
+- **US-15 fix** — partner previews are blocked when the candidate's matching is paused.
+- **Mobile UI** — responsive fixes across the authenticated pages.
+- **Notifications page** — layout fix after the US-19 merge.
+- **Tests** — `matching-http.test.ts` mock now answers the `matching_goal_is_paused` RPC (it had been failing since the pause check was added).
+
+#### New API endpoints in Sprint 5
+
+| Method     | Route                                     | Story | Description                                    |
+| ---------- | ----------------------------------------- | ----- | ---------------------------------------------- |
+| POST       | `/api/v1/matching-goals/topic-tags`       | US-26 | Preview AI topic tags for a course topic       |
+| POST       | `/api/v1/ai/draft-request`                | US-26 | Smart Connect: draft topic, time and message   |
+| POST       | `/api/v1/ai/parse-goal`                   | US-26 | Fill the goal form from one sentence           |
+| GET        | `/api/v1/conversations`                   | US-26 | Chat conversation list with unread counts      |
+| GET / POST | `/api/v1/connections/[id]/messages`       | US-26 | Read history / send a message                  |
+| POST       | `/api/v1/connections/[id]/read`           | US-26 | Update my read marker                          |
+| POST       | `/api/v1/connections/[id]/call`           | US-26 | Get a LiveKit room token (optionally announce) |
+| POST       | `/api/v1/agent`                           | US-27 | Run Study Buddy (NDJSON stream)                |
+| GET / POST | `/api/v1/connections/[id]/notes`          | US-27 | List / generate AI meeting notes               |
+| DELETE     | `/api/v1/connections/[id]/notes/[noteId]` | US-27 | Delete my note                                 |
+| GET        | `/api/v1/me/sessions`                     | US-18 | List my study sessions                         |
+| GET        | `/api/v1/sessions/[id]`                   | US-18 | Session detail with my report                  |
+| POST       | `/api/v1/sessions/[id]/outcomes`          | US-18 | Report whether the session took place          |
+| GET        | `/api/v1/notifications`                   | US-19 | My newest 50 notifications                     |
+| PATCH      | `/api/v1/notifications/[id]`              | US-19 | Mark one notification read                     |
+| GET / POST | `/api/v1/verification`                    | US-20 | Verification status / send the email link      |
+| POST       | `/api/v1/verification/confirm`            | US-20 | Confirm the emailed token                      |
+
+`POST /api/v1/matches` also gained `include_recurring` (US-14) and returns `verified_students` (US-20). US-21 uses Supabase RPCs (`create_study_group`, `join_study_group`) instead of a route handler. Full request/response details: [docs/api.md](docs/api.md).
+
+#### Sprint 5 setup checklist
+
+1. Apply the pending migrations above in filename order (Supabase SQL Editor or `supabase db push`), after checking the migration history.
+2. Make sure Realtime is enabled for the project (chat).
+3. Set server-only env vars locally (`.env.local`) and in **Vercel → Settings → Environment Variables**: `GEMINI_API_KEY`, `LIVEKIT_*`, `SUPABASE_SERVICE_ROLE_KEY`, `SMTP_*`, `APP_URL` — then redeploy.
+4. Run `npm test` (324 passing) and `bun run lint` before merging `vraval` → `main`.
 
 ---
 

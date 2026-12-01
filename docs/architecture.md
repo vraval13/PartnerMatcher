@@ -1,20 +1,24 @@
 # System Architecture
 
-PartnerMatcher is a **Next.js + Supabase** web application. There is no separate backend server — Supabase provides the database, authentication, and row-level security. All business logic and API calls are made directly from Next.js Server Components, Route Handlers, and the middleware layer.
+PartnerMatcher is a **Next.js + Supabase** web application. There is no separate backend server — Supabase provides the database, authentication, row-level security and Realtime. Business logic runs in Next.js Server Components, Route Handlers (`app/api/v1/*`), Postgres functions/triggers, and the middleware layer. Sprint 5 added three server-side integrations: **Google Gemini** (AI), **LiveKit** (video) and **SMTP email** (student verification).
 
 ---
 
 ## 1. Stack
 
-| Layer      | Technology                                                                   |
-| ---------- | ---------------------------------------------------------------------------- |
-| Web client | Next.js 16 (App Router) · React 19 · TypeScript 5                            |
-| Styling    | Tailwind CSS v4 · CSS custom-property token system                           |
-| Auth       | Supabase Auth — email + password, email confirmation, OAuth (Google, GitHub) |
-| Database   | PostgreSQL on Supabase (see `database.md` for full schema)                   |
-| Sessions   | Cookie-based via `@supabase/ssr`                                             |
-| Hosting    | Vercel (frontend) · Supabase (DB + Auth)                                     |
-| Tooling    | GitHub · TypeScript strict mode · ESLint                                     |
+| Layer      | Technology                                                                          |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Web client | Next.js 16 (App Router) · React 19 · TypeScript 5                                   |
+| Styling    | Tailwind CSS v4 · CSS custom-property token system                                  |
+| Auth       | Supabase Auth — email + password, email confirmation, OAuth (Google, GitHub)        |
+| Database   | PostgreSQL on Supabase (see `database.md` for full schema)                          |
+| Realtime   | Supabase Realtime — chat messages, read receipts, typing (Sprint 5 · US-26)         |
+| AI         | Google Gemini via `@google/genai`, server-only (Sprint 5 · US-26, US-27)            |
+| Video      | LiveKit Cloud — `livekit-server-sdk` tokens, `@livekit/components-react` UI (US-26) |
+| Email      | nodemailer over SMTP — Gmail with an App Password (Sprint 5 · US-20)                |
+| Sessions   | Cookie-based via `@supabase/ssr`                                                    |
+| Hosting    | Vercel (frontend + route handlers) · Supabase (DB + Auth + Realtime)                |
+| Tooling    | GitHub · TypeScript strict mode · ESLint · `tsx --test` + PGlite                    |
 
 ---
 
@@ -31,17 +35,30 @@ PartnerMatcher is a **Next.js + Supabase** web application. There is no separate
 │ Next.js 16 (Vercel Edge + Node runtime)                 │
 │  middleware.ts       — session check, onboarding guard  │
 │  app/api/auth/       — dev-only register route          │
+│  app/api/v1/         — matching, connections, chat, AI, │
+│                        sessions, notifications, verify  │
 │  app/auth/callback/  — OAuth code exchange              │
 │  Server Components   — auth.getUser(), DB reads         │
-└──────┬──────────────────────────────────────────────────┘
-       │ @supabase/ssr (cookie session)
-┌──────▼──────────────────────────────────────────────────┐
+└──────┬───────────────┬──────────────┬──────────────┬────┘
+       │ @supabase/ssr │ HTTPS        │ HTTPS        │ SMTP (465)
+       │               ▼              ▼              ▼
+       │        ┌────────────┐ ┌────────────┐ ┌────────────┐
+       │        │ Gemini API │ │ LiveKit    │ │ Gmail SMTP │
+       │        │ tags, AI   │ │ room token │ │ verify     │
+       │        │ assist,    │ │ signing    │ │ emails     │
+       │        │ agent,notes│ │ (US-26)    │ │ (US-20)    │
+       │        └────────────┘ └─────┬──────┘ └────────────┘
+       │                             │ WebRTC (browser ↔ LiveKit Cloud)
+┌──────▼─────────────────────────────┴────────────────────┐
 │ Supabase                                                │
-│  Auth    — sign-up, sign-in, OAuth, email confirmation  │
-│  DB      — PostgreSQL + Row Level Security              │
-│  Realtime (planned) — notifications                     │
+│  Auth     — sign-up, sign-in, OAuth, email confirmation │
+│  DB       — PostgreSQL + Row Level Security, RPCs and   │
+│             triggers (sessions, notifications, groups)  │
+│  Realtime — chat messages, read receipts, typing        │
 └─────────────────────────────────────────────────────────┘
 ```
+
+All three external services are optional at runtime: without `GEMINI_API_KEY` the AI features fall back to deterministic templates (or show a notice), without LiveKit keys calls return `503 CALL_UNAVAILABLE`, and without SMTP the verification link is logged in development (`503 EMAIL_NOT_CONFIGURED` in production).
 
 ---
 
@@ -91,9 +108,27 @@ frontend/
     ├── profile/
     │   ├── page.tsx               Server: auth check                       ✅ Sprint 3
     │   ├── ProfileClient.tsx      4-section editor + sidebar card           ✅ Sprint 3
+    │   │                          + Student verification card               ✅ Sprint 5 · US-20
     │   └── courses/
     │       ├── page.tsx
     │       └── CoursesClient.tsx  Course CRUD with per-field validation     ✅ Sprint 3
+    │
+    ├── messages/                  1:1 partner chat (Realtime) + ✨ Notes    ✅ Sprint 5 · US-26/27
+    ├── meet/[id]/                 LiveKit video meeting per connection      ✅ Sprint 5 · US-26
+    ├── assistant/                 Study Buddy agent                         ✅ Sprint 5 · US-27
+    ├── sessions/                  Study sessions + outcome reporting        ✅ Sprint 5 · US-18
+    ├── notifications/             Activity notifications                    ✅ Sprint 5 · US-19
+    ├── groups/page.tsx            Small group study sessions                ✅ Sprint 5 · US-21
+    ├── verify-student/            Confirm institutional email link          ✅ Sprint 5 · US-20
+    │
+    ├── api/v1/                    Route handlers (thin wrappers over lib/*)
+    │   ├── matches/, matching-goals/, matching-status/, favorites/, connections/   Sprint 3
+    │   ├── matching-goals/topic-tags, ai/draft-request, ai/parse-goal    Sprint 5 · US-26
+    │   ├── conversations, connections/[id]/{messages,read,call}          Sprint 5 · US-26
+    │   ├── agent, connections/[id]/notes                                 Sprint 5 · US-27
+    │   ├── me/sessions, sessions/[id], sessions/[id]/outcomes            Sprint 5 · US-18
+    │   ├── notifications, notifications/[id]                             Sprint 5 · US-19
+    │   └── verification, verification/confirm                            Sprint 5 · US-20
     │
     └── components/
         ├── Navbar.tsx             Floating pill navbar (landing page only)
@@ -101,27 +136,41 @@ frontend/
         ├── ThemeProvider.tsx      Context + localStorage + .dark toggle (client)
         ├── ThemeToggle.tsx        Sun/moon button (client)
         └── ScrollAnimations.tsx  IntersectionObserver reveals (client)
+
+lib/                               (Sprint 5 additions)
+├── ai/                            gemini.ts (shared helper), draft-request, goal-parser, session-notes
+├── agent/                         Study Buddy loop (≤6 steps, ≤4 calls/step) + tool registry
+├── chat/                          chat HTTP handlers, LiveKit token signing, shared limits
+├── sessions/                      US-18 session + outcome handlers
+└── verification/                  US-20 domain rules, token hashing, mailer, HTTP handlers
 ```
 
 ---
 
 ## 4. Routing & access control
 
-| Route                        | Auth required | Onboarded required | Behaviour if condition fails                          |
-| ---------------------------- | ------------- | ------------------ | ----------------------------------------------------- |
-| `/`                          | No            | No                 | —                                                     |
-| `/signup`                    | No            | No                 | Onboarded users → `/dashboard`                        |
-| `/signin`                    | No            | No                 | Onboarded users → `/dashboard`                        |
-| `/onboarding`                | Yes           | No                 | No user → `/signin`; already onboarded → `/dashboard` |
-| `/dashboard`                 | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`    |
-| `/partners`                  | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`    |
-| `/partners/profile/[goalId]` | Yes           | Yes                | No user → `/signin`                                   |
-| `/requests`                  | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`    |
-| `/profile`                   | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`    |
-| `/profile/courses`           | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`    |
-| `/availability`              | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`    |
+| Route                        | Auth required | Onboarded required | Behaviour if condition fails                              |
+| ---------------------------- | ------------- | ------------------ | --------------------------------------------------------- |
+| `/`                          | No            | No                 | —                                                         |
+| `/signup`                    | No            | No                 | Onboarded users → `/dashboard`                            |
+| `/signin`                    | No            | No                 | Onboarded users → `/dashboard`                            |
+| `/onboarding`                | Yes           | No                 | No user → `/signin`; already onboarded → `/dashboard`     |
+| `/dashboard`                 | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`        |
+| `/partners`                  | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`        |
+| `/partners/profile/[goalId]` | Yes           | Yes                | No user → `/signin`                                       |
+| `/requests`                  | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`        |
+| `/profile`                   | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`        |
+| `/profile/courses`           | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`        |
+| `/availability`              | Yes           | Yes                | No user → `/signin`; not onboarded → `/onboarding`        |
+| `/messages`                  | Yes           | —                  | No user → `/signin` (page) · Sprint 5 · US-26             |
+| `/meet/[id]`                 | Yes           | —                  | No user → `/signin`; not accepted → "Meeting unavailable" |
+| `/assistant`                 | Yes           | —                  | No user → `/signin` (page) · Sprint 5 · US-27             |
+| `/sessions`                  | Yes           | —                  | No user → `/signin` (page) · Sprint 5 · US-18             |
+| `/notifications`             | Yes           | —                  | No user → `/signin` (page) · Sprint 5 · US-19             |
+| `/groups`                    | Yes           | —                  | Shows a "Sign in" link instead of a redirect · US-21      |
+| `/verify-student`            | No            | No                 | Works signed out; confirm needs a valid token · US-20     |
 
-Guard implementation: `middleware.ts` reads `profiles.onboarded_at` on every request to `/dashboard`, `/onboarding`, `/signin`, `/signup`. This is a single indexed DB read per navigation.
+Guard implementation: `middleware.ts` reads `profiles.onboarded_at` on every request to `/dashboard`, `/onboarding`, `/signin`, `/signup`. This is a single indexed DB read per navigation. The Sprint 5 pages check the user in their own `page.tsx` (or client component for `/groups`) and redirect to `/signin`; every API route also returns `401` without a session, and RLS still applies to every query.
 
 ---
 
@@ -218,18 +267,26 @@ Five tokens replace every hardcoded indigo reference in the authenticated app sh
 
 ## 8. Security
 
-| Concern                   | Mitigation                                                                                            |
-| ------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Cross-user data access    | Row Level Security on all tables; `auth.uid()` in every policy                                        |
-| Service-role key exposure | `admin.ts` used only in server-side route handler; blocked in production                              |
-| Open redirect             | `/auth/callback` validates `next` param is a same-origin path (`/path`, not `//evil.com`)             |
-| Raw error messages        | `signin/page.tsx` returns generic "Credentials are incorrect" — no Supabase error text                |
-| Duplicate email detection | `signUp()` `identities.length === 0` check surfaces user-friendly message                             |
-| Password policy           | 8-character minimum validated client-side and server-side before Supabase call                        |
-| SQL injection             | Parameterised queries via Supabase JS SDK                                                             |
-| XSS                       | React escapes by default; no `dangerouslySetInnerHTML`                                                |
-| Secrets                   | `SUPABASE_SERVICE_ROLE_KEY` never reaches the browser                                                 |
-| Session                   | Cookie session via `@supabase/ssr`; `getUser()` verifies token server-side on every protected request |
+| Concern                   | Mitigation                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Cross-user data access    | Row Level Security on all tables; `auth.uid()` in every policy                                          |
+| Service-role key exposure | `admin.ts` used only in server-side route handler; blocked in production                                |
+| Open redirect             | `/auth/callback` validates `next` param is a same-origin path (`/path`, not `//evil.com`)               |
+| Raw error messages        | `signin/page.tsx` returns generic "Credentials are incorrect" — no Supabase error text                  |
+| Duplicate email detection | `signUp()` `identities.length === 0` check surfaces user-friendly message                               |
+| Password policy           | 8-character minimum validated client-side and server-side before Supabase call                          |
+| SQL injection             | Parameterised queries via Supabase JS SDK                                                               |
+| XSS                       | React escapes by default; no `dangerouslySetInnerHTML`                                                  |
+| Secrets                   | `SUPABASE_SERVICE_ROLE_KEY` never reaches the browser                                                   |
+| Session                   | Cookie session via `@supabase/ssr`; `getUser()` verifies token server-side on every protected request   |
+| Third-party secrets       | `GEMINI_API_KEY`, `LIVEKIT_*`, `SMTP_*`, `APP_URL` are server-only (never `NEXT_PUBLIC_`) — Sprint 5    |
+| AI prompt injection       | Other students' text is passed as data; ids/names never sent; agent actions need student approval       |
+| AI output trust           | Gemini output is normalized and re-validated by the same validators as manual input (US-26)             |
+| Chat access               | Only participants of an accepted connection can read/send (API + RLS); 30 messages/min (US-26)          |
+| Video access              | LiveKit tokens: one room, 2-hour TTL, no admin grants, accepted connections only (US-26)                |
+| Session outcomes / groups | Writes only via security-definer RPCs with auth checks and row locks; no direct table writes (US-18/21) |
+| Notifications             | Created by a database trigger, never from the browser; users read/mark only their own (US-19)           |
+| Verification tokens       | Only a SHA-256 hash is stored; 1-hour single-use; confirm runs as service role on the server (US-20)    |
 
 ---
 
@@ -244,4 +301,4 @@ Details and environment variables: `deployment.md`.
 
 ---
 
-_Last updated: 2026-11-17 (Sprint 4 — UI redesign, teal brand system, Sidebar bottom section complete)._
+_Last updated: 2026-12-01 (Sprint 5 — Gemini, LiveKit, Realtime chat, SMTP verification, sessions, notifications, groups)._

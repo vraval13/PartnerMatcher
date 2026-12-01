@@ -60,14 +60,23 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<your-anon-key>
 # Supabase — server-side only (NEVER expose to browser)
 SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 
-# US-20 student verification email — server-side only
-APP_URL=https://<your-domain>            # base URL used in emailed links
-SMTP_HOST=smtp.resend.com                # same provider as Supabase Auth → SMTP Settings
+# Sprint 5 · US-20 student verification email (Gmail + App Password) — server-side only
+APP_URL=https://partnermatcher.vercel.app   # base URL used in emailed links (http://localhost:3000 locally)
+SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465                            # 465 = implicit TLS, 587 = STARTTLS
-SMTP_USER=resend
-SMTP_PASS=<smtp-password-or-api-key>
-SMTP_FROM="PartnerMatcher <no-reply@<your-domain>>"
+SMTP_USER=<your-gmail-address>
+SMTP_PASS=<16-character-google-app-password>   # NOT your Gmail password
+SMTP_FROM="PartnerMatcher <your-gmail-address>"  # must be the same Gmail address
 # SMTP_SECURE=true                       # optional; defaults to true only for port 465
+
+# Sprint 5 · US-26 / US-27 AI features — server-side only (optional)
+GEMINI_API_KEY=<google-ai-studio-key>    # without it: keyword tags, template drafts/notes, Study Buddy notice
+# GEMINI_MODEL=gemini-3.8-flash          # optional override
+
+# Sprint 5 · US-26 video meetings — server-side only (optional)
+LIVEKIT_URL=wss://<project>.livekit.cloud
+LIVEKIT_API_KEY=<livekit-api-key>
+LIVEKIT_API_SECRET=<livekit-api-secret>  # without LiveKit keys: chat works, calls return 503
 ```
 
 > `SUPABASE_SERVICE_ROLE_KEY` is used by the dev-only `/api/auth/register` route and by the
@@ -80,19 +89,28 @@ SMTP_FROM="PartnerMatcher <no-reply@<your-domain>>"
 
 Supabase Auth's SMTP only sends Auth emails (sign-up confirmation, magic link, password reset,
 email change). It can't email a _second_ address, such as a student's institutional email, without
-changing their login email. So the app sends this email itself through **the same SMTP provider**:
+changing their login email. So the app sends this email itself over SMTP with nodemailer.
 
-1. **Pick a provider** and verify your sending domain (SPF/DKIM): Resend, Brevo, SendGrid, Postmark,
-   Amazon SES, or a Gmail/Workspace app password for testing.
-2. **Supabase → Authentication → Emails → SMTP Settings**: enable _Custom SMTP_ and enter the same
-   host, port, username, password, sender email and sender name. The built-in sender only delivers
-   to project team members and allows very few emails per hour.
-3. **Supabase → Authentication → Rate Limits**: raise _emails sent per hour_ (the limit applies to Auth emails).
-4. **Supabase → Authentication → URL Configuration**: set _Site URL_ to your production domain and
-   add `https://<your-domain>/**` and `http://localhost:3000/**` to _Redirect URLs_.
-5. **Vercel → Settings → Environment Variables** (Production and Preview): add `APP_URL`, `SMTP_*` and
+**Team setup — Gmail with an App Password (no domain or DNS needed):**
+
+1. On the sending Google account, turn on **2-Step Verification** (Google Account → Security).
+2. Create an **App Password** (Google Account → Security → App passwords). Copy the 16 characters
+   without spaces — this is `SMTP_PASS`.
+3. Set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER` = the Gmail address, and `SMTP_FROM`
+   with the **same** Gmail address (Gmail rewrites any other sender).
+4. Optionally use the same values in **Supabase → Authentication → Emails → SMTP Settings** so Auth
+   emails also go through Gmail. The built-in Supabase sender only delivers to project team members
+   and allows very few emails per hour.
+5. **Supabase → Authentication → URL Configuration**: set _Site URL_ to `https://partnermatcher.vercel.app`
+   and add `https://partnermatcher.vercel.app/**` and `http://localhost:3000/**` to _Redirect URLs_.
+6. **Vercel → Settings → Environment Variables** (Production and Preview): add `APP_URL`, `SMTP_*` and
    `SUPABASE_SERVICE_ROLE_KEY`, then redeploy.
-6. Apply `supabase/migrations/20261201000000_us20_student_verification.sql` (see below).
+7. Apply `supabase/migrations/20261201000000_us20_student_verification.sql` (see below).
+
+Gmail limits a personal account to about 500 emails per day, which is enough for a class project; the
+app also limits each student to 5 verification emails per day. For a larger launch, switch to a
+transactional provider (Resend, Brevo, SendGrid, Postmark, Amazon SES) with a verified domain — only
+the `SMTP_*` values change.
 
 In local development without `SMTP_*`, the link is printed to the `next dev` terminal. In
 production a missing SMTP config returns `503 EMAIL_NOT_CONFIGURED`; there is no silent no-op.
@@ -126,9 +144,21 @@ docs/sql/fix_profile_trigger.sql
 This file is safe to re-run — all statements use `IF NOT EXISTS` or check `pg_constraint`/`pg_policies` before acting.
 
 Feature migrations live in `supabase/migrations/` and are applied in filename order, either with
-`supabase db push` (linked project) or by pasting each file into the **SQL Editor**. For example,
-`20261201000000_us20_student_verification.sql` adds `student_verifications`,
-`verified_students()` and `confirm_student_verification()`. It is idempotent and wrapped in a transaction.
+`supabase db push` (linked project) or by pasting each file into the **SQL Editor**. Check
+**Database → Migrations** (or `supabase migration list`) first and never replay one that is already applied.
+
+**Sprint 5 migrations, in order:**
+
+1. `20261125000000_us09_duplicate_connection_prevention.sql` — US-09
+2. `20261126000000_ai_topic_tags.sql` — US-26 (AI topic tags)
+3. `20261127180000_us21_group_study_sessions.sql` — US-21
+4. `20261128000000_partner_chat.sql` — US-26 (chat; also adds the tables to the `supabase_realtime` publication)
+5. `20261129000000_session_notes.sql` — US-27
+6. `20261129032746_us18_study_sessions_us14_recurring_partners.sql` — US-18 + US-14
+7. `20261130000000_us19_activity_notifications.sql` — US-19 (defines the trigger function; confirm a trigger on `public.connections` calls it — see `database.md`)
+8. `20261201000000_us20_student_verification.sql` — US-20
+
+After applying them, make sure **Realtime** is enabled for the project (chat, read receipts, typing).
 
 ---
 
@@ -190,9 +220,10 @@ Supabase Dashboard → Settings → Database → Backups → Create a backup.
 
 ## Domain & SSL
 
-- Frontend: `partnermatcher.app` → Vercel (SSL auto-provisioned)
-- Auth callback: `partnermatcher.app/auth/callback` → must be added to Supabase redirect URL allowlist
+- Frontend: `partnermatcher.vercel.app` → Vercel (SSL auto-provisioned)
+- Auth callback: `partnermatcher.vercel.app/auth/callback` → must be added to Supabase redirect URL allowlist
+- Student verification links: `partnermatcher.vercel.app/verify-student?token=…` (built from `APP_URL`)
 
 ---
 
-_Last updated: 2026-11-01 (Sprint 4 — Supabase-only architecture, no separate backend)._
+_Last updated: 2026-12-01 (Sprint 5 — Gmail SMTP, Gemini and LiveKit env vars, Sprint 5 migration order)._

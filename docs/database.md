@@ -17,11 +17,33 @@ auth.users ──── availability      (1:many)
 auth.users ──── connections       (many:many via connections table)
 courses    ──── user_courses      (1:many)
 skills     ──── user_skills       (1:many)
-connections──── study_sessions    (1:many)
-study_sessions── session_feedback (1:many)
-auth.users ──── notifications     (1:many)
+auth.users ──── matching_goals    (1:many)               Sprint 3
+connections──── study_sessions    (1:1, request_id unique; created on accept)   Sprint 5 · US-18
+study_sessions── session_outcomes (1:2, one report per participant)          Sprint 5 · US-18
+study_sessions── session_feedback (1:many)              📋 planned, not implemented
+connections──── connection_messages (1:many)            Sprint 5 · US-26
+connections──── connection_reads  (1:2, one per participant)                 Sprint 5 · US-26
+connections──── session_notes     (1:many)              Sprint 5 · US-27
+matching_goals── study_groups     (1:many, creator's goal)                   Sprint 5 · US-21
+study_groups ── study_group_members (1:3–5)             Sprint 5 · US-21
+auth.users ──── notifications     (1:many, written by trigger)               Sprint 5 · US-19
+auth.users ──── student_verifications (1:1)             Sprint 5 · US-20
+auth.users ──── favorite_partners (1:many)              Sprint 3 · US-17
 auth.users ──── match_scores      (many:many, user_a_id < user_b_id enforced)
 ```
+
+### Sprint 5 migrations (apply in filename order)
+
+| Migration                                                        | Story        | Adds                                                                                    |
+| ---------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------- |
+| `20261125000000_us09_duplicate_connection_prevention.sql`        | US-09        | `connections.goal_id` / `candidate_goal_id`, partial unique index for pending requests  |
+| `20261126000000_ai_topic_tags.sql`                               | US-26        | `matching_goals.topic_tags`, GIN index, keyword backfill                                |
+| `20261127180000_us21_group_study_sessions.sql`                   | US-21        | `study_groups`, `study_group_members`, group RPCs and count trigger                     |
+| `20261128000000_partner_chat.sql`                                | US-26        | `connection_messages`, `connection_reads`, `list_conversations()`, Realtime publication |
+| `20261129000000_session_notes.sql`                               | US-27        | `session_notes`                                                                         |
+| `20261129032746_us18_study_sessions_us14_recurring_partners.sql` | US-18, US-14 | `study_sessions`, `session_outcomes`, acceptance trigger, outcome + recurring RPCs      |
+| `20261130000000_us19_activity_notifications.sql`                 | US-19        | `create_connection_notification()` trigger function                                     |
+| `20261201000000_us20_student_verification.sql`                   | US-20        | `student_verifications`, `verified_students()`, `confirm_student_verification()`        |
 
 ---
 
@@ -209,32 +231,71 @@ Partner connection requests and their lifecycle.
 
 ---
 
-### `study_sessions`
+### `study_sessions` (Sprint 5 · US-18)
 
-Planned or completed sessions between connected partners.
+One row per accepted connection request that has a proposed time. Created automatically — never by the client. Migration `20261129032746_us18_study_sessions_us14_recurring_partners.sql` (this replaces the earlier planned design with `scheduled_at` / `meeting_url` / `session_status_enum`).
 
-| Column             | Type                  | Notes                                       |
-| ------------------ | --------------------- | ------------------------------------------- |
-| `id`               | UUID PK               |                                             |
-| `title`            | TEXT                  |                                             |
-| `connection_id`    | UUID FK → connections | Cascade delete                              |
-| `course_id`        | UUID FK → courses     | SET NULL on delete                          |
-| `scheduled_at`     | TIMESTAMPTZ           |                                             |
-| `duration_minutes` | INTEGER               | 1–480                                       |
-| `location`         | TEXT                  | NULL for online                             |
-| `meeting_url`      | TEXT                  | Zoom / Meet link                            |
-| `notes`            | TEXT                  |                                             |
-| `status`           | session_status_enum   | scheduled / completed / cancelled / no_show |
-| `created_at`       | TIMESTAMPTZ           |                                             |
-| `updated_at`       | TIMESTAMPTZ           |                                             |
+| Column                 | Type                  | Notes                                                                                     |
+| ---------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
+| `id`                   | UUID PK               |                                                                                           |
+| `request_id`           | UUID FK → connections | **Unique**, cascade delete — the accepted request                                         |
+| `requester_id`         | UUID FK → auth.users  | CHECK requester ≠ receiver                                                                |
+| `receiver_id`          | UUID FK → auth.users  |                                                                                           |
+| `session_topic`        | TEXT                  | Copied from the request                                                                   |
+| `proposed_start`       | TIMESTAMPTZ NOT NULL  | CHECK start < end                                                                         |
+| `proposed_end`         | TIMESTAMPTZ NOT NULL  |                                                                                           |
+| `practice_subject_key` | TEXT                  | Snapshot of the skill/language subject, used by US-14 (later goal edits don't rewrite it) |
+| `outcome_status`       | TEXT                  | `unreported` · `awaiting_other` · `completed` · `needs_verification` · `not_completed`    |
+| `created_at`           | TIMESTAMPTZ           |                                                                                           |
+| `updated_at`           | TIMESTAMPTZ           |                                                                                           |
 
-Can only be created for a connection with `status = 'accepted'`.
+Indexes on `(requester_id, …)` and `(receiver_id, …)` schedules. The migration backfills sessions for requests that were already accepted.
+
+### `session_outcomes` (Sprint 5 · US-18)
+
+| Column         | Type                     | Notes                          |
+| -------------- | ------------------------ | ------------------------------ |
+| `id`           | UUID PK                  |                                |
+| `session_id`   | UUID FK → study_sessions | Cascade delete                 |
+| `reporter_id`  | UUID FK → auth.users     | Must be a participant          |
+| `happened`     | BOOLEAN NOT NULL         | "Did this session take place?" |
+| `submitted_at` | TIMESTAMPTZ              |                                |
+
+Unique on `(session_id, reporter_id)` — one immutable report per participant.
+
+**Functions:**
+
+- `record_session_outcome(p_session_id uuid, p_happened boolean) → jsonb` (security definer). Checks the caller is a participant and the session has ended, inserts the report, and recomputes `outcome_status`: one report → `awaiting_other`; both true → `completed`; both false → `not_completed`; different answers → `needs_verification`. Errors: `PT401 SIGN_IN_REQUIRED`, `PT422 INVALID_OUTCOME`, `PT404 SESSION_NOT_FOUND`, `PT409 SESSION_NOT_ENDED` / `OUTCOME_ALREADY_RECORDED`.
+- `recurring_practice_partners(p_goal_id uuid) → (partner_id, completed_sessions)` (US-14). Counts `completed` sessions with the same `practice_subject_key`; the API keeps partners with ≥ 2 who are current, discoverable and not paused.
+- Private schema `study_session_private` holds `create_session()` and `on_connection_accepted()`, used by the `create_study_session_on_acceptance` trigger.
 
 ---
 
-### `session_feedback`
+### `study_groups` / `study_group_members` (Sprint 5 · US-21)
 
-Post-session ratings. Each participant rates the other once.
+| `study_groups` column | Type                     | Notes                                                     |
+| --------------------- | ------------------------ | --------------------------------------------------------- |
+| `id`                  | UUID PK                  |                                                           |
+| `matching_goal_id`    | UUID FK → matching_goals | The creator's goal; defines who is compatible             |
+| `created_by`          | UUID FK → auth.users     |                                                           |
+| `capacity`            | SMALLINT                 | 3–5, default 5                                            |
+| `participant_count`   | SMALLINT                 | 0–5, maintained by the `study_group_member_count` trigger |
+| `created_at`          | TIMESTAMPTZ              | Indexed `desc`                                            |
+
+| `study_group_members` column | Type                     | Notes                                 |
+| ---------------------------- | ------------------------ | ------------------------------------- |
+| `group_id`                   | UUID FK → study_groups   | PK `(group_id, user_id)`              |
+| `user_id`                    | UUID FK → auth.users     | Indexed `(user_id, joined_at desc)`   |
+| `matching_goal_id`           | UUID FK → matching_goals | Unique `(group_id, matching_goal_id)` |
+| `joined_at`                  | TIMESTAMPTZ              |                                       |
+
+**Functions** (security definer): `create_study_group(target_goal_id)` creates the group and adds the creator; `join_study_group(target_group_id)` locks the group row, checks capacity and goal compatibility, and inserts the membership (idempotent). Errors: `GROUP_GOAL_NOT_ELIGIBLE`, `GROUP_NOT_FOUND`, `GROUP_FULL`, `GROUP_NOT_ELIGIBLE`.
+
+---
+
+### `session_feedback` (📋 planned — not implemented)
+
+Post-session ratings. Each participant rates the other once. Not created by any migration yet; US-18 records only a yes/no outcome.
 
 | Column        | Type                     | Notes                     |
 | ------------- | ------------------------ | ------------------------- |
@@ -261,12 +322,23 @@ In-app notification feed per user.
 | `type`       | notification_type_enum | connection_request / connection_accepted / connection_rejected / session_reminder / session_cancelled / new_match / system |
 | `title`      | TEXT NOT NULL          |                                                                                                                            |
 | `body`       | TEXT                   |                                                                                                                            |
-| `metadata`   | JSONB                  | e.g. `{ "connection_id": "...", "from_name": "Alex" }`                                                                     |
+| `metadata`   | JSONB                  | US-19: `{ "connection_id": "...", "actor_id": "...", "event": "connection_request" }`                                      |
 | `is_read`    | BOOLEAN                | Default FALSE                                                                                                              |
 | `created_at` | TIMESTAMPTZ            |                                                                                                                            |
 | `updated_at` | TIMESTAMPTZ            |                                                                                                                            |
 
-Inserts are service-role only (the app never writes notifications from the browser).
+**US-19 (Sprint 5):** rows are written only by `create_connection_notification()` (security definer, `search_path = ''`, `EXECUTE` revoked from `public`/`anon`/`authenticated`), an `AFTER INSERT OR UPDATE` trigger function on `connections`:
+
+| Change on `connections`          | Recipient | `type`                | `metadata.event`       |
+| -------------------------------- | --------- | --------------------- | ---------------------- |
+| INSERT with `status = 'pending'` | Receiver  | `connection_request`  | `connection_request`   |
+| `status` → `accepted`            | Requester | `connection_accepted` | `connection_accepted`  |
+| `status` → `rejected`            | Requester | `connection_rejected` | `connection_rejected`  |
+| `status` → `cancelled`           | Receiver  | `system`              | `connection_cancelled` |
+
+> ⚠️ Migration `20261130000000_us19_activity_notifications.sql` only (re)defines the function — it does **not** contain a `CREATE TRIGGER` on `connections`. Confirm in Supabase (**Database → Triggers**) that a trigger on `public.connections` calls `create_connection_notification()`; otherwise no notifications are created.
+
+The browser never inserts notifications; students can only read and mark their own as read.
 
 ---
 
@@ -313,39 +385,55 @@ Unique on `(user_a_id, user_b_id)`.
 
 ## Triggers & automation
 
-| Trigger                        | Table                          | Function            | Effect                                                             |
-| ------------------------------ | ------------------------------ | ------------------- | ------------------------------------------------------------------ |
-| `on_auth_user_created`         | `auth.users` AFTER INSERT      | `handle_new_user()` | Creates a `profiles` row; seeds `email`, `full_name`, `avatar_url` |
-| `trg_profiles_updated_at`      | `profiles` BEFORE UPDATE       | `set_updated_at()`  | Sets `updated_at = NOW()`                                          |
-| `trg_courses_updated_at`       | `courses` BEFORE UPDATE        | `set_updated_at()`  |                                                                    |
-| `trg_user_courses_updated_at`  | `user_courses` BEFORE UPDATE   | `set_updated_at()`  |                                                                    |
-| `trg_user_skills_updated_at`   | `user_skills` BEFORE UPDATE    | `set_updated_at()`  |                                                                    |
-| `trg_availability_updated_at`  | `availability` BEFORE UPDATE   | `set_updated_at()`  |                                                                    |
-| `trg_connections_updated_at`   | `connections` BEFORE UPDATE    | `set_updated_at()`  |                                                                    |
-| `trg_sessions_updated_at`      | `study_sessions` BEFORE UPDATE | `set_updated_at()`  |                                                                    |
-| `trg_notifications_updated_at` | `notifications` BEFORE UPDATE  | `set_updated_at()`  |                                                                    |
+| Trigger                        | Table                         | Function            | Effect                                                             |
+| ------------------------------ | ----------------------------- | ------------------- | ------------------------------------------------------------------ |
+| `on_auth_user_created`         | `auth.users` AFTER INSERT     | `handle_new_user()` | Creates a `profiles` row; seeds `email`, `full_name`, `avatar_url` |
+| `trg_profiles_updated_at`      | `profiles` BEFORE UPDATE      | `set_updated_at()`  | Sets `updated_at = NOW()`                                          |
+| `trg_courses_updated_at`       | `courses` BEFORE UPDATE       | `set_updated_at()`  |                                                                    |
+| `trg_user_courses_updated_at`  | `user_courses` BEFORE UPDATE  | `set_updated_at()`  |                                                                    |
+| `trg_user_skills_updated_at`   | `user_skills` BEFORE UPDATE   | `set_updated_at()`  |                                                                    |
+| `trg_availability_updated_at`  | `availability` BEFORE UPDATE  | `set_updated_at()`  |                                                                    |
+| `trg_connections_updated_at`   | `connections` BEFORE UPDATE   | `set_updated_at()`  |                                                                    |
+| `trg_notifications_updated_at` | `notifications` BEFORE UPDATE | `set_updated_at()`  |                                                                    |
 
 Both functions use `SECURITY DEFINER SET search_path = public`.
+
+**Sprint 5 triggers**
+
+| Trigger / function                                                                      | Table                                                           | Effect                                                      |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
+| `create_study_session_on_acceptance` → `study_session_private.on_connection_accepted()` | `connections` AFTER INSERT OR UPDATE OF status, when `accepted` | US-18: creates the `study_sessions` row for a timed request |
+| `study_group_member_count` → `sync_study_group_participant_count()`                     | `study_group_members` AFTER INSERT/DELETE                       | US-21: keeps `study_groups.participant_count` in sync       |
+| `create_connection_notification()` (see warning above)                                  | `connections` AFTER INSERT/UPDATE                               | US-19: writes activity notifications                        |
 
 ---
 
 ## Row Level Security
 
-RLS is enabled on all 11 tables. Summary:
+RLS is enabled on every table, including all Sprint 5 tables. Summary:
 
-| Table              | Read policy                         | Write policy                                        |
-| ------------------ | ----------------------------------- | --------------------------------------------------- |
-| `profiles`         | Own row + all discoverable profiles | Own row only                                        |
-| `courses`          | Public (everyone)                   | Authenticated users (INSERT/UPDATE for onboarding)  |
-| `user_courses`     | Own + discoverable users            | Own only                                            |
-| `skills`           | Public                              | Service role only                                   |
-| `user_skills`      | Own + discoverable users            | Own only                                            |
-| `availability`     | Own + discoverable users            | Own only                                            |
-| `connections`      | Requester or receiver               | Requester creates; both update                      |
-| `study_sessions`   | Connection participants             | Participants (accepted connections only for INSERT) |
-| `session_feedback` | Reviewer or reviewee                | Reviewer only                                       |
-| `notifications`    | Own only                            | Own only (mark read) — inserts via service role     |
-| `match_scores`     | Own pair rows                       | Service role only                                   |
+| Table                   | Read policy                                                    | Write policy                                                |
+| ----------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
+| `matching_goals`        | Own + listed, unarchived goals of discoverable, unpaused users | Own only                                                    |
+| `favorite_partners`     | Own only                                                       | Own only (US-17)                                            |
+| `connection_messages`   | Connection participants                                        | Insert as self on `accepted` connections; immutable (US-26) |
+| `connection_reads`      | Connection participants                                        | Own marker only (US-26)                                     |
+| `session_notes`         | Connection participants                                        | Author inserts on `accepted`; author deletes (US-27)        |
+| `study_sessions`        | Participants (requester / receiver)                            | None — created by trigger only (US-18)                      |
+| `session_outcomes`      | Own reports only                                               | None — `record_session_outcome()` RPC only (US-18)          |
+| `study_groups`          | Any authenticated user                                         | None — `create_study_group()` RPC only (US-21)              |
+| `study_group_members`   | Own membership rows                                            | None — RPCs only; `anon` revoked (US-21)                    |
+| `student_verifications` | Own row (no `token_hash`)                                      | None — service-role route handlers only (US-20)             |
+| `profiles`              | Own row + all discoverable profiles                            | Own row only                                                |
+| `courses`               | Public (everyone)                                              | Authenticated users (INSERT/UPDATE for onboarding)          |
+| `user_courses`          | Own + discoverable users                                       | Own only                                                    |
+| `skills`                | Public                                                         | Service role only                                           |
+| `user_skills`           | Own + discoverable users                                       | Own only                                                    |
+| `availability`          | Own + discoverable users                                       | Own only                                                    |
+| `connections`           | Requester or receiver                                          | Requester creates; both update                              |
+| `session_feedback`      | 📋 planned                                                     | 📋 planned                                                  |
+| `notifications`         | Own only                                                       | Own only (mark read) — inserts only by the US-19 trigger    |
+| `match_scores`          | Own pair rows                                                  | Service role only                                           |
 
 ---
 
@@ -361,4 +449,4 @@ Supabase Dashboard → Settings → Database → Backups → Create a backup.
 
 ---
 
-_Last updated: 2026-11-01 (Sprint 4 schema — includes email, onboarded_at, notification enum, updated_at on all tables)._
+_Last updated: 2026-12-01 (Sprint 5 schema — chat, meeting notes, study sessions & outcomes, groups, notification trigger, student verification)._
