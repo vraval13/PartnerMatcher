@@ -5,6 +5,28 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.13.0] — 2026-12-01 (US-20 Verify Student Identity)
+
+### Added
+
+- **Student verification card** on `/profile`. The student enters their institutional email and gets a single-use link that lasts 1 hour (AC1).
+  - Addresses outside the institution's domains are rejected and nothing is stored (AC3).
+  - The card shows the accepted domains, a pending state with resend (60 s cool-down, 5 emails per day), and an option to change the address.
+- **`/verify-student`** confirm page. It works signed out, and a button confirms the link so that email scanners can't use up the token. Confirming marks the profile verified (AC2).
+- **Verified student badge** (`VerifiedBadge`) on the profile card, on partner match cards and on partner profiles.
+  - `POST /api/v1/matches` returns `verified_students`.
+  - The partner preview returns `profile.verified_domain`.
+- API routes `GET|POST /api/v1/verification` and `POST /api/v1/verification/confirm` (`lib/verification/*`). Email is sent over SMTP with nodemailer. Without SMTP, in development the link goes to the server log.
+- Migration `20261201000000_us20_student_verification.sql` adds the `student_verifications` table (RLS, read-own only, no client writes), plus `verified_students()` and `confirm_student_verification()` (service role only).
+- New env vars (server only): `APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE`.
+- New tests: `tests/student-verification.test.ts` (10) and `tests/student-verification-database.test.ts` (1, real Postgres RLS).
+
+### Fixed
+
+- `tests/matching-http.test.ts` US-15: the mock now answers the `matching_goal_is_paused` RPC. The test had been failing since the pause check was added.
+
+---
+
 ## [0.12.0] — 2026-11-28 (Study Buddy agent & AI session notes)
 
 ### Added

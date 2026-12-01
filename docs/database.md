@@ -270,6 +270,30 @@ Inserts are service-role only (the app never writes notifications from the brows
 
 ---
 
+### `student_verifications` (US-20)
+
+One row per student who has requested institutional-email verification. Students can **read only
+their own row** (column grant without `token_hash` or the throttle counters) and can't write it.
+All writes go through the service-role API routes.
+
+| Column                                          | Type                 | Notes                                                                   |
+| ----------------------------------------------- | -------------------- | ----------------------------------------------------------------------- |
+| `user_id`                                       | UUID PK → auth.users | Cascade delete                                                          |
+| `verified_email` / `institution` / `verified_at` | TEXT / TEXT / TIMESTAMPTZ | Set together on confirmation; unique on `lower(verified_email)` |
+| `pending_email` / `pending_institution`         | TEXT                 | The outstanding request                                                 |
+| `token_hash`                                    | TEXT                 | SHA-256 hex of the emailed token (the token itself is never stored)     |
+| `token_expires_at`                              | TIMESTAMPTZ          | 1 hour after sending                                                    |
+| `last_sent_at` / `send_count` / `send_window_started_at` | —           | 60 s cool-down, 5 emails per rolling 24 h                               |
+
+Functions (both `SECURITY DEFINER`, `search_path = ''`):
+
+- `verified_students(uuid[])` returns `(user_id, email_domain)`. Only `authenticated` can call it, and it never exposes the address. A verification counts only while
+  `profiles.university` still matches the institution (trimmed, spaces collapsed, case-insensitive).
+- `confirm_student_verification(text)` is callable by **service_role only**. It locks the row, checks expiry and
+  the one-mailbox-one-account rule, and consumes the token.
+
+---
+
 ### `match_scores`
 
 Pre-computed pairwise compatibility. `user_a_id < user_b_id` eliminates duplicate pairs.

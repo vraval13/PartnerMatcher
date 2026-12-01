@@ -12,6 +12,7 @@ import type {
 import { Sidebar } from "@/app/dashboard/Sidebar";
 import { createClient } from "@/lib/supabase/client";
 import { useTheme } from "@/app/components/ThemeProvider";
+import { VerifiedBadge } from "@/app/components/VerifiedBadge";
 import { DRAFT_FIELD_LABELS, mergeDraft, type GoalDraft } from "@/lib/ai/goal-draft";
 
 /* -------------------------------------------------------------------------- */
@@ -1128,6 +1129,8 @@ export default function PartnersClient({ user }: { user: User }) {
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [searchMessage, setSearchMessage] = useState("");
   const [recurringSuggestions, setRecurringSuggestions] = useState<Record<string, number>>({});
+  // US-20 — candidate_goal_id → verified institutional email domain.
+  const [verifiedStudents, setVerifiedStudents] = useState<Record<string, string>>({});
   const [recurringUnavailable, setRecurringUnavailable] = useState(false);
   const [dismissedSuggestions, setDismissedSuggestions] = useState<Set<string>>(() => new Set());
 
@@ -1380,6 +1383,7 @@ export default function PartnersClient({ user }: { user: User }) {
         body: JSON.stringify({ goal_id: selected, include_recurring: true }),
       });
       setRecurringSuggestions(data.recurring_suggestions ?? {});
+      setVerifiedStudents(data.verified_students ?? {});
       setRecurringUnavailable(data.recurring_unavailable === true);
       setMatches(data.matches);
       setSearchMessage(data.message ?? "");
@@ -2463,6 +2467,7 @@ export default function PartnersClient({ user }: { user: User }) {
                               >
                                 {m.display_name}
                               </h3>
+                              <VerifiedBadge compact domain={verifiedStudents[m.candidate_goal_id]} />
                               {index === 0 && <Chip tone="success">Top match</Chip>}
                             </div>
                             <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>

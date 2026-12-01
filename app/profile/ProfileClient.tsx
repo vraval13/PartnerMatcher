@@ -7,6 +7,9 @@ import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { useTheme } from "@/app/components/ThemeProvider";
 import { Sidebar } from "@/app/dashboard/Sidebar";
+import { VerifiedBadge } from "@/app/components/VerifiedBadge";
+import type { VerificationStatus } from "@/lib/verification/http";
+import { StudentVerificationCard } from "./StudentVerificationCard";
 
 type Profile = {
   university: string | null;
@@ -38,12 +41,34 @@ export function ProfileClient({
   user,
   profile,
   courses,
+  verification,
 }: {
   user: User;
   profile: Profile | null;
   courses: Course[];
+  verification: VerificationStatus | null;
 }) {
   const router = useRouter();
+
+  // US-20 — local copy of the verification status. Re-synced (and the card
+  // remounted) whenever the server sends a fresh value, e.g. after saving a
+  // new university triggers router.refresh().
+  const [verificationState, setVerificationState] = useState({
+    source: verification,
+    status: verification,
+    version: 0,
+  });
+  if (verificationState.source !== verification) {
+    setVerificationState((prev) => ({
+      source: verification,
+      status: verification,
+      version: prev.version + 1,
+    }));
+  }
+  const verifiedDomain =
+    verificationState.status?.state === "verified"
+      ? (verificationState.status.verified?.domain ?? null)
+      : null;
   const supabase = createClient();
   const { theme, toggle } = useTheme();
 
@@ -270,6 +295,8 @@ export function ProfileClient({
                     {display}
                   </h2>
 
+                  {verifiedDomain && <VerifiedBadge domain={verifiedDomain} className="mt-2" />}
+
                   <p className="mt-1 break-all text-sm" style={{ color: "var(--text-muted)" }}>
                     {user.email}
                   </p>
@@ -346,6 +373,15 @@ export function ProfileClient({
                   </div>
                 </div>
               </section>
+
+              <StudentVerificationCard
+                key={verificationState.version}
+                status={verificationState.status}
+                unavailable={!verificationState.status}
+                onStatus={(status) =>
+                  setVerificationState((prev) => ({ ...prev, status }))
+                }
+              />
 
               <section
                 className="rounded-2xl border p-5"
