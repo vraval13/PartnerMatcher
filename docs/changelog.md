@@ -5,7 +5,194 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.5.0] — 2026-11-01 (Sprint 4 — US-22 + US-23 production hardening)
+## [0.12.0] — 2026-11-28 (Study Buddy agent & AI session notes)
+
+### Added
+
+- **Study Buddy** (`/assistant`), an agentic AI assistant built on Gemini function calling
+  - The student states a goal ("find me a partner for Big Data and suggest a time"). Gemini plans the steps and calls PartnerMatcher's own tools in a loop (at most 6 steps and 4 calls per step), then answers.
+  - Read tools: `list_my_goals`, `find_matches`, `draft_request` (Smart Connect), `list_my_connections` and `get_session_notes`. Each wraps an existing handler and runs with the student's own Supabase client, so RLS, validation and rate limits still apply.
+  - Action tools only _propose_: `propose_connection_request` and `propose_message` return approval cards, and nothing is sent until the student clicks **Approve & send**. Proposed times must come from computed shared availability windows.
+  - Live step trace: every tool call streams to the page as NDJSON, showing its name, status, a short result and its duration.
+  - Prompt-injection safety: other students' text is treated as data, user ids are never shown to the model, and nothing can be sent without the student's approval.
+  - `POST /api/v1/agent` (`lib/agent/*`) returns 401, 422 (`INVALID_JSON` or `INVALID_MESSAGE`), 429 (6 requests per minute) or 503 (`AI_UNAVAILABLE`).
+- **AI session notes** in `/messages`
+  - A **✨ Notes** drawer in each chat. Gemini summarises the last 80 messages, plus optional notes the student types about the video call, into a title, summary, topics, action items (owner shown as "You", the partner, or "Both") and a plan for the next session.
+  - The transcript sent to Gemini uses "Student A" and "Student B" instead of names or ids. If the AI fails, deterministic template notes are saved instead.
+  - Both partners see the notes. Only the author can delete them. Leaving a video call opens the drawer.
+  - Study Buddy reads past notes to plan the next session.
+  - `GET|POST /api/v1/connections/[id]/notes` and `DELETE /api/v1/connections/[id]/notes/[noteId]` (`lib/ai/session-notes.ts`) return 409 (`CHAT_CLOSED`), 422 (`NOTES_TOO_LONG` or `NOT_ENOUGH_CONTENT`) or 429 (5 requests per minute).
+- **Study Buddy** entry in the sidebar.
+- Migration `20261129000000_session_notes.sql` adds the `session_notes` table with RLS: participants can read, only the author on an accepted connection can insert, and only the author can delete.
+- New tests: `tests/agent.test.ts` (14), `tests/session-notes.test.ts` (9) and `tests/session-notes-database.test.ts` (1, real Postgres RLS). The total is now **307 tests**.
+
+---
+
+## [0.11.0] — 2026-11-28 (Partner Chat & Live Meetings)
+
+### Added
+
+- **One-to-one chat** (`/messages`) between the two students of an **accepted** connection
+  - Split view: conversation list (search, last-message preview, unread badges, newest activity first) and a live thread (day separators, grouped bubbles, "Seen" receipt on your latest message, typing indicator, "Load earlier messages", Enter to send / Shift+Enter for a new line, 2000-char limit)
+  - Real time through Supabase Realtime: Postgres Changes on `connection_messages` / `connection_reads` (delivered under RLS) and a broadcast typing signal that carries no message content
+  - Closed connections (cancelled / rejected / blocked) keep their history readable but stop accepting messages
+  - `GET /api/v1/conversations`, `GET|POST /api/v1/connections/[id]/messages`, `POST /api/v1/connections/[id]/read` (`lib/chat/http.ts`) — 401 / 404 (`CONVERSATION_NOT_FOUND`) / 409 (`CHAT_CLOSED`) / 422 (`EMPTY_MESSAGE`, `MESSAGE_TOO_LONG`) / 429 (30 messages/min)
+- **Live video meetings** (`/meet/[id]`) with LiveKit
+  - Device check first (camera / mic preview and selection), then a full-screen `VideoConference` room: grid and focus layouts, screen share, mute, device switching, in-call chat
+  - `POST /api/v1/connections/[id]/call` (`lib/chat/call.ts`) signs a 2-hour token for **one room** (`pm-connection-<id>`) as the signed-in user, only for participants of an accepted connection; no room create / list / admin grants. 503 `CALL_UNAVAILABLE` when LiveKit isn't configured; 429 at 10/min
+  - Starting a call posts a "call" card in the chat so the partner gets a **Join** button instantly
+- **Entry points** — "Messages" in the sidebar with a live unread badge; **Message** and **Video call** buttons on accepted requests in `/requests`; **Video call** in each chat header
+- Migration `20261128000000_partner_chat.sql` — `connection_messages`, `connection_reads`, `list_conversations()` RPC, Realtime publication
+- `tests/partner-chat.test.ts` (14) and `tests/partner-chat-database.test.ts` (1, real Postgres RLS) — total **283 tests**
+
+### Changed
+
+- New server-only env vars `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; new deps `livekit-server-sdk`, `livekit-client`, `@livekit/components-react`, `@livekit/components-styles`
+
+---
+
+## [0.10.0] — 2026-11-28 (Smart Connect & Goal from One Sentence)
+
+### Added
+
+- **Smart Connect** — "Draft for me" on the Send request modal. Gemini proposes a session topic, picks one of the real shared free windows (by index, so it can never invent a time), a duration, and a short message; the student edits everything before sending, and `POST /api/v1/connections` still runs every US-08 / US-09 check
+  - `POST /api/v1/ai/draft-request` (`lib/ai/draft-request.ts`) — 401 / 422 / 429 / 404 (`CANDIDATE_NOT_IN_RESULTS` when no longer a match); windows come from the engine's availability overlap, rounded to the quarter hour, ≥30 min, never in the past
+  - Falls back to a deterministic template when `GEMINI_API_KEY` is unset or the AI fails; the greeting with the partner's name is added server-side, so no names reach Gemini
+  - UI: Smart Connect panel with source badge, clickable "Times you are both free" chips (keeps session length, clamped to the window)
+- **Goal from one sentence** — "Describe your goal" box above the goal form. Gemini extracts category, course code, assignment, due/exam dates, timezone and weekly availability, and the form fills in for review
+  - `POST /api/v1/ai/parse-goal` (`lib/ai/goal-parser.ts`) — AI output is normalized as untrusted input, merged with `mergeDraft` (`lib/ai/goal-draft.ts`, shared with the client), and checked with the unchanged `validateGoal` / `information.ts` validators; returns `filled` fields and the `issues` still blocking save
+  - 503 `AI_UNAVAILABLE` without a key (the form stays fully manual); 422 `INVALID_TEXT` / `NOT_A_GOAL`; 429 rate limit. Only the sentence, today's date and the browser timezone are sent to Gemini
+- `lib/ai/gemini.ts` — shared server-only structured-output helper (used by topic tags, Smart Connect, goal parsing)
+- **`tests/ai-assist.test.ts`** — 18 tests — total **268 tests**
+
+### Changed
+
+- **AI provider switched from Claude to Gemini** for all AI features (topic tags included) — `@google/genai` replaces `@anthropic-ai/sdk`; `GEMINI_API_KEY` (and optional `GEMINI_MODEL`, default `gemini-3.8-flash`) replace `ANTHROPIC_API_KEY`. Calls use `responseJsonSchema` structured output, low thinking level, 8 s timeout (15 s for goal parsing), and are treated as failures when blocked, truncated, or stopped early
+- `lib/matching/topic-tagger.ts` uses the shared `lib/ai/gemini.ts` helper; `createClaudeTagger` → `createGeminiTagger`
+
+---
+
+## [0.9.0] — 2026-11-26 (AI Topic Tags)
+
+### Added
+
+- **AI topic tags** for course-topic matching goals — `lib/matching/topic-tags.ts` (sanitize, keyword fallback, Dice similarity; client-safe) and `lib/matching/topic-tagger.ts` (server-only Claude tagger: `claude-opus-5-5`, effort `low`, JSON-schema structured output, server-side model fallbacks, 8 s timeout, 1 retry)
+- **`POST /api/v1/matching-goals/topic-tags`** — preview tags before saving; 401 unauthenticated, 422 invalid topic, 429 per-user rate limit, `Cache-Control: private, no-store`
+- **Migration `20261126000000_ai_topic_tags.sql`** — `matching_goals.topic_tags text[]` (check: ≤8 tags, `^[a-z0-9][a-z0-9-]{0,39}$`), partial GIN index, keyword backfill of existing course goals; `create_matching_goal` stores tags for course-topic goals only
+- **UI** — "AI topic tags" panel under the course topic (Suggest / Regenerate, removable chips, add-your-own input, source badge, loading skeleton); tag chips on the selected saved goal; **Exact topic** / **Related topic** badges with shared tags on match cards; scoring note explains related-topic scores
+- **`tests/topic-tags.test.ts`** — 25 tests; `tests/matching-database.test.ts` now also applies the migration in PGlite (backfill parity with TypeScript, constraints, course-only storage, pause check via shared tag) — total **250 tests**
+- `ANTHROPIC_API_KEY` (optional, server-only) in `.env.example`
+
+### Changed
+
+- **Course-topic eligibility** (`engine.ts`, `findMatches`, `isEligibleCandidate`, `matching_goal_is_paused`) — exact topic **or** at least one shared tag, within the same institution and course
+- **Topic score** — exact topic 100; related topic `round(40 + 55 × Dice)` (40–95), so exact matches always rank first
+- Match results include `topic_match` (`exact` | `related`), `shared_tags`, and `topic_tags`; `POST /api/v1/matching-goals` returns `topic_tags` and `tag_source`
+
+---
+
+## [0.8.1] — 2026-11-25 (US-10 — View Sent Connection Requests)
+
+### Added
+
+- **`tests/connections-sent.test.ts`** — 10 new tests giving US-10 its own dedicated test file: AC1 (recipient, topic, proposed time, request date, status all present and correctly mapped per row), AC2 (own-requests-only isolation proven across two different signed-in users against a shared fixture that contains both users' rows, not just a filter-presence check), AC3 (no sent requests returns an empty array, not an error), plus result ordering (`created_at.desc`), every status rendered (not just pending), a DB-error path, and the `Cache-Control: private, no-store` header
+
+### Changed
+
+- **Story attribution**: `getSentRequests()` (`GET /api/v1/connections/sent`) shipped earlier as part of US-11's "sent" tab but had never been credited or tested against its own story. It is now documented and tested under US-10, and `lib/connections/http.ts`'s section comment/AC notes were corrected (previously mislabeled "US-12")
+- **Test relocation**: the 9 `getSentRequests` tests previously embedded in `tests/connections-cancel.test.ts` (and mislabeled `"US-12 getSentRequests: ..."`) were removed from that file and superseded by the 10 tests in the new dedicated file — net **+1 test**, total now **225 tests**
+- **`docs/features.md`** / **`README.md`**: "List sent" now attributed to US-10 (was folded into US-11); Sprint 5 renamed to credit both US-09 and US-10
+
+---
+
+## [0.8.0] — 2026-11-25 (US-09 — Duplicate Connection Request Prevention)
+
+### Added
+
+- **`goal_id` / `candidate_goal_id` columns on `connections`** — persist the requester's own matching goal and the candidate's matching goal that identifies the proposed session, so a later request can be checked against it
+- **Partial unique index `idx_connections_unique_pending_session`** on `(requester_id, candidate_goal_id, proposed_start, proposed_end) WHERE status = 'pending'` — enforces at most one pending request per requester/session/time-window combination at the database level
+- **Pre-insert duplicate check** in `sendConnectionRequest()` (`lib/connections/http.ts`) — returns `409 DUPLICATE_REQUEST` with the message "An identical connection request for this session is already pending." when an identical pending request already exists
+- **`tests/connections-duplicate.test.ts`** — 9 new tests covering AC1–AC5, the insert-time `23505` race fallback, and that `goal_id`/`candidate_goal_id` are persisted on insert
+
+### Changed
+
+- **Duplicate-request detection**: replaced the blanket `UNIQUE (requester_id, receiver_id)` constraint (which permanently blocked any second request between two users, regardless of session or status) with the session-scoped partial unique index above. A different course/skill/topic/assignment/exam, a different proposed time window, a different candidate, or a prior request that was declined/cancelled no longer blocks a new request
+- **Migration**: `20261125000000_us09_duplicate_connection_prevention.sql` drops the old constraint (looked up by definition rather than a hardcoded name) and adds the new columns/index
+- **`PartnersClient.tsx` match-card actions**: the "Send request" button is no longer hidden while a request to that candidate is pending or after it was declined — both are valid cases for a new (different-session) request under AC3/AC5, so the UI no longer blocks them. Declined requests now show a distinct "Declined" chip instead of the generic "Request sent" chip.
+
+---
+
+## [0.7.0] — 2026-11-17 (Sprint 4 — UI Redesign & Design System)
+
+### Added
+
+- **Teal brand token system** — five new CSS custom properties in `globals.css`: `--brand`, `--brand-strong`, `--brand-fg`, `--brand-soft-bg`, `--brand-soft-border`; defined for both light (`:root`) and dark (`.dark`) modes
+- **Sidebar bottom section** (`app/dashboard/Sidebar.tsx`) — three pinned items below a divider:
+  - Profile row: user initials chip (teal soft-bg) + display name + "View profile" subtitle, links to `/profile`, active-highlights when on that route
+  - Dark/light theme toggle: sun/moon icon button, label reads "Dark mode" / "Light mode"; calls `useTheme().toggle()`
+  - Sign out button: consistent icon + label
+- **Sidebar logo** — replaced placeholder "PM" square with the same rainbow-arc SVG + two-tone wordmark used on the landing page navbar; all strokes now use `var(--brand)` instead of hardcoded `#6366f1`
+- **Partners page header** (`PartnersClient.tsx`) — eyebrow label "Partner matching" (teal), `h1`, description paragraph, and theme toggle button matching the other three pages' header pattern
+- **Partners connect-request modal** — proper card surface (`--bg-card`) with border, themed heading, brand-colored submit button, card-outline cancel button
+
+### Changed
+
+- **Brand color**: every `bg-indigo-600`, `text-indigo-500`, and `#6366f1` reference across `Sidebar.tsx`, `ProfileClient.tsx`, `CoursesClient.tsx`, `PartnersClient.tsx`, `RequestsClient.tsx` replaced with the new `var(--brand)` / `var(--brand-soft-bg)` / `var(--brand-strong)` tokens
+- **`globals.css`**: `--shadow-card` and `--nav-shadow` updated to teal-based rgba; `.gradient-text-animated` gradient stops changed from indigo/purple to teal/cyan; `.card-3d` hover glow and `pulse-ring` keyframe box-shadow changed from `rgba(99,102,241,…)` to `rgba(13,148,136,…)` (light) / `rgba(45,212,191,…)` (dark)
+- **Sidebar layout**: changed from single scrolling `aside` to `flex flex-col`; nav section scrolls independently; bottom section is `shrink-0` (always visible)
+- **Profile card banner** (`ProfileClient.tsx`): top strip changed from flat `var(--text-heading)` to `linear-gradient(135deg, var(--brand), var(--brand-strong))`
+- **Profile completion bar** and percentage text: changed from `#6366f1` to `var(--brand)`
+- **Save buttons** on Profile and Courses pages: changed from `var(--text-heading)` / `var(--bg-page)` to `var(--brand)` / `var(--brand-fg)`
+- **Requests tab switcher**: active tab background changed from `var(--text-heading)` to `var(--brand)`; pending count badge changed from `#6366f1` to `var(--brand)` when inactive
+- **PartnersClient `inputClass`**: redefined from raw `border-slate-500/40 bg-transparent` to fully-themed string using `--bg-card-inner`, `--border-card`, `--text-heading`, focus ring via `--brand-soft-bg` / `--brand`
+- **Partners card sections**: all five bordered-but-transparent containers now have explicit `var(--bg-card)` or `var(--bg-card-inner)` backgrounds
+- **Partners buttons**: six primary buttons → `var(--brand)` / `var(--brand-fg)`; five outline buttons → `var(--bg-card)` / `var(--border-card)` / `var(--text-sub)`
+- **Partners banners**: error banners use `rgba(220,38,38,…)` pattern; info/status banner uses `var(--brand-soft-border)` / `var(--brand-soft-bg)` / `var(--brand-strong)`
+- **Partners match-result cards**: score displayed as a teal soft-bg chip; name uses `--text-heading`
+
+### Fixed
+
+- **`CoursesClient.tsx`** — `uidCounter.current` was read inside the `useState` lazy initializer (render-phase ref access; `react-hooks/refs` lint error). Fixed by seeding UIDs from the array index during initialisation and starting the counter at `initialCourses.length`.
+- **`RequestsClient.tsx`** — `window.location.hash = v` was assigned directly in the `switchView` event handler (`react-hooks/immutability` lint error). Moved into a `useEffect` keyed on `view`, with a `useRef` sentinel that skips the first mount to avoid rewriting the hash that drove the initial tab state. Added `useRef` to the React import.
+- **Navbar.tsx logo**: strokes remain `#6366f1` on the public landing page (by design, the landing page has not been rebanded — only the authenticated app shell has changed).
+
+---
+
+## [0.6.0] — 2026-11-11 (Sprint 3 — Matching, Connections & Partner Features)
+
+### Added
+
+- **US-01: Matching goal creation** — `POST /api/v1/matching-goals`; validates category, subject, proficiency, timezone, availability; `lib/matching/information.ts` for field schemas and error types
+- **US-02: Availability CRUD** — `POST/DELETE /api/v1/availability`; `lib/availability/` for time-format, IANA timezone, day-of-week validation and 21-slot cap; `AvailabilityClient.tsx`
+- **US-04 / US-05: Course + assignment matching** — `POST /api/v1/matches`; `lib/matching/engine.ts` (`rankCandidates()`) scores topic 40%, availability 35%, location 25%; assignment mode adds due-date urgency multiplier
+- **US-07: Exam preparation + practice partner matching** — exam-date fields (`exam_date`, `prep_start`, `prep_end`); `exam_prep` and `skill_practice` categories with their own weight profiles
+- **US-08: Send connection request** — `POST /api/v1/connections`; `session_topic`, `proposed_start`, `proposed_end` fields; `isEligibleCandidate()` eligibility check; 409 duplicate guard
+- **US-11: List connection requests** — `GET /api/v1/connections` (received); `GET /api/v1/connections/sent`; both return paginated results with status and partner metadata
+- **US-12: Cancel sent request** — `PATCH /api/v1/connections/[id]` (sender path); terminal-state guard (cannot cancel accepted/rejected/blocked)
+- **US-13: Accept / decline received request** — `PATCH /api/v1/connections/[id]` with `action: "accept" | "decline"`; ownership guard (receiver only)
+- **US-16: Pause / resume matching** — `PATCH /api/v1/matching-status`; hides all listed goals from new searches; existing accepted connections unaffected; `lib/matching/status.ts`
+- **US-17: Favorite partners** — `POST/DELETE /api/v1/favorites`; persisted per user; `lib/favorites/http.ts`; star/heart icon on match-result cards
+- **US-25: Dynamic dashboard** — right sidebar (`RightSidebar.tsx`) with mini calendar, upcoming study sessions, profile summary card; left sidebar extracted to shared `Sidebar.tsx`
+- **Partner profile preview** — `/partners/profile/[goalId]` page showing courses, weekly availability, compatibility score breakdown
+- **`PartnersClient.tsx`** — full partner-search UI: create goal form, goal selector, Find partners search, match-result cards, connect-request modal
+- **`RequestsClient.tsx`** — received/sent tab switcher, filter bar (status/sort/search), `ReceivedCard` / `SentCard` components, stat tiles, accept/decline/cancel actions
+- **`ProfileClient.tsx`** — full profile editor with 4 numbered sections, profile-completion progress bar, sidebar summary card
+- **`CoursesClient.tsx`** — course management with per-field validation, quota badge, dirty-state detection, cancel-with-discard
+- **39 new tests**: `connections-cancel.test.ts` (21), `connections-respond.test.ts` (14), `matching-status.test.ts` (4) — total **191 tests**
+
+### Changed
+
+- **Dashboard**: replaced hardcoded suggested partners with dynamic match data; added right sidebar with calendar and profile card
+- **`Sidebar.tsx`**: extracted from `DashboardClient.tsx` into a shared component imported by all five app pages
+
+### Fixed
+
+- `fix(us-16)`: restrict paused-goal status lookup — only the goal owner can read their own paused goals; peers cannot see them in search
+- `fix(us-16)`: handle paused profiles returned by cached match results — UI correctly shows "Listed (paused)" state
+
+---
+
+## [0.5.0] — 2026-11-01 (Sprint 2 — US-22 + US-23 production hardening)
 
 ### Added
 

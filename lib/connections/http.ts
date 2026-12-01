@@ -1,5 +1,6 @@
 /**
  * US-08 — Send a session connection request.
+ * US-09 — Prevent duplicate pending connection requests.
  * US-11 — View received connection requests.
  *
  * Pure functions that accept an injected SupabaseClient so they can be
@@ -15,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Subset of matching_goals columns needed for eligibility checking. */
 const GOAL_FIELDS =
-  "id,user_id,information_version,category,subject_or_skill_key,exam_date,mode,institution_key,course_key,topic_key,assignment_id,is_listed,archived_at";
+  "id,user_id,information_version,category,subject_or_skill_key,exam_date,mode,institution_key,course_key,topic_key,topic_tags,assignment_id,is_listed,archived_at";
 
 // ── types ────────────────────────────────────────────────────────────────────
 
@@ -30,6 +31,7 @@ type GoalRow = {
   institution_key: string | null;
   course_key: string | null;
   topic_key: string | null;
+  topic_tags?: string[] | null;
   assignment_id: string | null;
   is_listed: boolean;
   archived_at: string | null;
@@ -194,7 +196,10 @@ export function isEligibleCandidate(own: GoalRow, candidate: GoalRow | null): bo
   if (own.mode === "assignment") {
     return candidate.assignment_id === own.assignment_id;
   }
-  return candidate.topic_key === own.topic_key;
+  // Same rule as search: exact topic, or a related topic sharing an AI topic tag.
+  if (candidate.topic_key === own.topic_key) return true;
+  const ownTags = new Set(own.topic_tags ?? []);
+  return (candidate.topic_tags ?? []).some((tag) => ownTags.has(tag));
 }
 
 // ── main handler ─────────────────────────────────────────────────────────────
@@ -307,12 +312,34 @@ export async function sendConnectionRequest(
       );
     }
 
+    const { data: duplicatePending, error: dupErr } = await db
+      .from("connections")
+      .select("id")
+      .eq("requester_id", userId)
+      .eq("candidate_goal_id", candidateGoalId)
+      .eq("proposed_start", proposedStart)
+      .eq("proposed_end", proposedEnd)
+      .eq("status", "pending")
+      .maybeSingle();
+    if (dupErr) throw dupErr;
+    if (duplicatePending) {
+      return reply(
+        {
+          error: "An identical connection request for this session is already pending.",
+          code: "DUPLICATE_REQUEST",
+        },
+        409
+      );
+    }
+
     // Insert the connection request
     const { data: connection, error: insertErr } = await db
       .from("connections")
       .insert({
         requester_id: userId,
         receiver_id: (candidateGoal as GoalRow).user_id,
+        goal_id: goalId,
+        candidate_goal_id: candidateGoalId,
         status: "pending",
         session_topic: sessionTopic,
         proposed_start: proposedStart,
@@ -323,11 +350,15 @@ export async function sendConnectionRequest(
       .maybeSingle();
 
     if (insertErr) {
-      // Unique constraint (requester_id, receiver_id) → one request per pair
+      // Race guard: two concurrent identical submissions could both pass the
+      // SELECT-based check above before either INSERT commits. The partial
+      // unique index idx_connections_unique_pending_session
+      // (requester_id, candidate_goal_id, proposed_start, proposed_end)
+      // WHERE status = 'pending' catches that race with the same 409.
       if (insertErr.code === "23505") {
         return reply(
           {
-            error: "A connection request to this partner already exists.",
+            error: "An identical connection request for this session is already pending.",
             code: "DUPLICATE_REQUEST",
           },
           409
@@ -419,13 +450,22 @@ export async function getReceivedRequests(db: SupabaseClient): Promise<Response>
   }
 }
 
-// ── US-12: get sent requests ──────────────────────────────────────────────────
+// ── US-10: view sent connection requests ──────────────────────────────────────
 
+/**
+ * AC1: each row carries the recipient, proposed topic, proposed time, request
+ *      date, and current status.
+ * AC2: only requests this user created (.eq("requester_id", userId), backed
+ *      by the connections_select RLS policy as defense in depth).
+ * AC3: no sent requests → empty array, not an error — the UI renders a
+ *      dedicated empty state for that case.
+ */
 export async function getSentRequests(db: SupabaseClient): Promise<Response> {
   try {
     const userId = await getAuthUserId(db);
     if (!userId) return reply({ error: "Sign in to view sent requests." }, 401);
 
+    // AC2: only requests sent by this user
     const { data: rows, error: connErr } = await db
       .from("connections")
       .select("id,receiver_id,session_topic,proposed_start,proposed_end,message,status,created_at")

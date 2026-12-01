@@ -141,22 +141,71 @@ Weekly recurring windows. Stored in UTC; `profiles.timezone` used for display.
 
 ---
 
+### `matching_goals.topic_tags` (AI topic tags)
+
+| Column       | Type     | Notes                                                                                                            |
+| ------------ | -------- | ---------------------------------------------------------------------------------------------------------------- |
+| `topic_tags` | `TEXT[]` | Default `'{}'`. ≤ 8 tags matching `^[a-z0-9][a-z0-9-]{0,39}$`. Only set for course-topic (`mode='course'`) goals |
+
+- Partial GIN index `matching_goals_topic_tags_search` on `topic_tags` where `mode='course' AND is_listed AND archived_at IS NULL` — serves the overlap filter used by search
+- Course-topic candidates are eligible when `topic_key` matches **or** `topic_tags` overlap (same institution and course); `matching_goal_is_paused()` applies the same rule
+- Migration `20261126000000_ai_topic_tags.sql` backfills existing course goals with keyword tags
+
+### `connection_messages` (partner chat)
+
+| Column          | Type        | Notes                                             |
+| --------------- | ----------- | ------------------------------------------------- |
+| `id`            | uuid PK     |                                                   |
+| `connection_id` | uuid FK     | → `connections.id`, cascade delete                |
+| `sender_id`     | uuid FK     | → `auth.users`, defaults to `auth.uid()`          |
+| `kind`          | text        | `text` or `call` (call-started card)              |
+| `body`          | text        | 1–2000 chars after trimming                       |
+| `created_at`    | timestamptz | index `(connection_id, created_at desc, id desc)` |
+
+RLS: participants of the connection can select; insert only as yourself and only while the connection is `accepted`. No update/delete (messages are immutable).
+
+### `connection_reads` (read receipts)
+
+PK `(connection_id, user_id)`, `last_read_at`. Participants can read both markers; each user can insert/update only their own.
+
+`list_conversations()` (SECURITY INVOKER) returns the caller's accepted connections with partner id, last message, unread count and the partner's read marker. Both tables are in the `supabase_realtime` publication. Migration: `20261128000000_partner_chat.sql`.
+
+### `session_notes` (AI session notes)
+
+| Column          | Type        | Notes                                                  |
+| --------------- | ----------- | ------------------------------------------------------ |
+| `id`            | uuid PK     |                                                        |
+| `connection_id` | uuid FK     | → `connections.id`, cascade delete                     |
+| `author_id`     | uuid FK     | → `auth.users`, defaults to `auth.uid()`               |
+| `title`         | text        | 1–120 chars                                            |
+| `summary`       | text        | 1–2000 chars                                           |
+| `topics`        | text[]      | ≤ 8                                                    |
+| `action_items`  | jsonb       | array ≤ 10 of `{ task, owner: author\|partner\|both }` |
+| `next_session`  | text        | nullable, ≤ 600 chars                                  |
+| `source`        | text        | `ai` or `template`                                     |
+| `message_count` | integer     | messages summarised                                    |
+| `created_at`    | timestamptz | index `(connection_id, created_at desc)`               |
+
+RLS: both participants can select. Insert is allowed only as yourself, as a participant, on an `accepted` connection. Only the author can delete. There is no update: notes are immutable. Migration: `20261129000000_session_notes.sql`.
+
 ### `connections`
 
 Partner connection requests and their lifecycle.
 
-| Column         | Type                   | Notes                                   |
-| -------------- | ---------------------- | --------------------------------------- |
-| `id`           | UUID PK                |                                         |
-| `requester_id` | UUID FK → auth.users   |                                         |
-| `receiver_id`  | UUID FK → auth.users   | CHECK requester ≠ receiver              |
-| `status`       | connection_status_enum | pending / accepted / rejected / blocked |
-| `message`      | TEXT                   | Max 500 chars                           |
-| `course_id`    | UUID FK → courses      | SET NULL on delete; context course      |
-| `created_at`   | TIMESTAMPTZ            |                                         |
-| `updated_at`   | TIMESTAMPTZ            |                                         |
+| Column              | Type                     | Notes                                                                                 |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------------------- |
+| `id`                | UUID PK                  |                                                                                       |
+| `requester_id`      | UUID FK → auth.users     |                                                                                       |
+| `receiver_id`       | UUID FK → auth.users     | CHECK requester ≠ receiver                                                            |
+| `status`            | connection_status_enum   | pending / accepted / rejected / blocked / cancelled                                   |
+| `message`           | TEXT                     | Max 500 chars                                                                         |
+| `course_id`         | UUID FK → courses        | SET NULL on delete; context course                                                    |
+| `goal_id`           | UUID FK → matching_goals | SET NULL on delete; requester's own goal                                              |
+| `candidate_goal_id` | UUID FK → matching_goals | SET NULL on delete; the candidate's goal that identifies the proposed session (US-09) |
+| `created_at`        | TIMESTAMPTZ              |                                                                                       |
+| `updated_at`        | TIMESTAMPTZ              |                                                                                       |
 
-Unique on `(requester_id, receiver_id)`. Only the requester can create; only the receiver can accept/reject; both can update.
+**US-09 — duplicate prevention:** a partial unique index `idx_connections_unique_pending_session` on `(requester_id, candidate_goal_id, proposed_start, proposed_end) WHERE status = 'pending'` replaces the old blanket `UNIQUE (requester_id, receiver_id)`. It blocks only an identical _pending_ request for the same session (same candidate goal + same proposed time window); a different goal, a different time window, a different candidate, or a prior request that was declined/cancelled are all unaffected. Only the requester can create; only the receiver can accept/reject; both can update.
 
 ---
 

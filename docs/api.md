@@ -258,14 +258,140 @@ Errors: `400` validation, `409` email taken, `404` in production.
 
 ---
 
+## Partner chat & meetings
+
+All routes require a session and return `Cache-Control: private, no-store`. A connection id the caller doesn't participate in returns `404 CONVERSATION_NOT_FOUND` (never 403, so ids can't be probed).
+
+### `GET /api/v1/conversations`
+
+Accepted connections, newest activity first.
+
+```json
+{
+  "conversations": [
+    {
+      "connection_id": "uuid",
+      "partner_id": "uuid",
+      "partner_name": "Pat",
+      "session_topic": "Graphs",
+      "connected_at": "2026-11-27T10:00:00Z",
+      "last_message": {
+        "body": "see you at 5",
+        "kind": "text",
+        "sender_id": "uuid",
+        "created_at": "…"
+      },
+      "unread_count": 3,
+      "partner_last_read_at": null
+    }
+  ],
+  "unread_total": 3
+}
+```
+
+### `GET /api/v1/connections/[id]/messages?before=<ISO>&limit=<1-100>`
+
+Newest page (default 50) in ascending order, plus `has_more`, `me`, `partner_last_read_at` and `connection` (`partner_name`, `session_topic`, `status`, `can_message`). History stays readable after a connection closes; `can_message` is then `false`. `422` for an invalid `before`.
+
+### `POST /api/v1/connections/[id]/messages`
+
+Body `{ "body": "text" }` → `201 { "message": { … } }`. The body is trimmed and blank-line runs collapsed. Errors: `422 EMPTY_MESSAGE | MESSAGE_TOO_LONG | INVALID_JSON`, `409 CHAT_CLOSED` (not accepted), `429 RATE_LIMITED` (30/min).
+
+### `POST /api/v1/connections/[id]/read`
+
+Sets the caller's read marker to now → `{ "last_read_at": "…" }`.
+
+### `POST /api/v1/connections/[id]/call`
+
+Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, expires_at }`. Signs a LiveKit token (2 h) for room `pm-connection-<id>` only, identity = user id, name from the matching goal. `announce` posts a `call` message so the partner can join from the chat. Errors: `409 CHAT_CLOSED`, `429 RATE_LIMITED` (10/min), `503 CALL_UNAVAILABLE` (LiveKit env not set).
+
+---
+
+## AI session notes
+
+### `GET /api/v1/connections/[id]/notes`
+
+Returns `{ notes: SessionNote[] }` (newest first, up to 20) to either participant. Each note contains `{ id, title, summary, topics, action_items: [{ task, owner: "author"|"partner"|"both" }], next_session, source: "ai"|"template", message_count, created_at, author_id, mine }`. The `owner` value is relative to the note's author.
+
+### `POST /api/v1/connections/[id]/notes`
+
+The body is `{ "extra_notes": "what we covered on the call" }`. The field is optional and holds up to 2000 characters.
+
+The handler summarises the last 80 messages plus `extra_notes` with Gemini. The transcript is anonymised as Student A and Student B. If the AI is unavailable or its output is invalid, the handler falls back to template notes.
+
+It returns `201 { note }`.
+
+Errors:
+
+- `409 CHAT_CLOSED` when the connection is not accepted.
+- `422 NOTES_TOO_LONG`.
+- `422 NOT_ENOUGH_CONTENT` when there are fewer than 2 text messages and fewer than 20 characters of notes.
+- `429 RATE_LIMITED` at 5 requests per minute.
+
+### `DELETE /api/v1/connections/[id]/notes/[noteId]`
+
+Only the author can delete a note. Returns `{ id, deleted: true }`, or `404 NOTE_NOT_FOUND`.
+
+---
+
+## Study Buddy agent
+
+### `POST /api/v1/agent`
+
+The body is `{ message, history?: [{ role: "user"|"assistant", text }], timezone? }`.
+
+- `message` holds up to 1000 characters.
+- The client sends `history`. The server keeps no state and keeps at most the last 12 turns.
+- An invalid `timezone` falls back to `America/New_York`.
+
+The response is `application/x-ndjson`, with one event per line:
+
+```json
+{"type":"thought","step":1,"text":"…"}
+{"type":"tool_call","step":1,"id":"…","name":"find_matches","kind":"read","args":{…}}
+{"type":"tool_result","step":1,"id":"…","name":"find_matches","ok":true,"summary":"Found 3 partners…","ms":412}
+{"type":"proposal","id":"…","proposal":{"type":"connection_request","partner_name":"…","payload":{…}}}
+{"type":"final","text":"…","steps":3}
+```
+
+The stream ends with a `final` or `error` event.
+
+The agent cannot send anything itself. A `proposal` is approved in the browser, which calls `POST /api/v1/connections` or `POST /api/v1/connections/[id]/messages` with the student's edits.
+
+Errors:
+
+- `401`.
+- `422 INVALID_JSON` or `INVALID_MESSAGE`.
+- `429 RATE_LIMITED` at 6 requests per minute.
+- `503 AI_UNAVAILABLE` when there is no `GEMINI_API_KEY`.
+
+---
+
 ## Environment variables
 
-| Variable                               | Where used       | Notes                                                          |
-| -------------------------------------- | ---------------- | -------------------------------------------------------------- |
-| `NEXT_PUBLIC_SUPABASE_URL`             | Browser + server | Project URL from Supabase dashboard                            |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser + server | Anon/public key — safe to expose                               |
-| `SUPABASE_SERVICE_ROLE_KEY`            | Server only      | Never sent to the browser; only used by the dev register route |
+| Variable                                 | Where used       | Notes                                                          |
+| ---------------------------------------- | ---------------- | -------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`               | Browser + server | Project URL from Supabase dashboard                            |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`   | Browser + server | Anon/public key — safe to expose                               |
+| `SUPABASE_SERVICE_ROLE_KEY`              | Server only      | Never sent to the browser; only used by the dev register route |
+| `GEMINI_API_KEY` / `GEMINI_MODEL`        | Server only      | Optional — AI tags, Smart Connect, Study Buddy, session notes  |
+| `LIVEKIT_URL`                            | Server only      | `wss://<project>.livekit.cloud`; returned with each call token |
+| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Server only      | Sign meeting tokens; without them calls return 503             |
 
 ---
 
 _Last updated: 2026-11-01 (Sprint 4 — rewritten; no Express backend; all data access via Supabase JS SDK)._
+
+## Study sessions and recurring practice partners (US-18, US-14)
+
+Accepted requests with a start and end time create a study session. Earlier accepted requests with time windows are included when the session migration is applied.
+
+| Route                                 | Request                                             | Success                                                        | Access and errors                                                                                                                                                     |
+| ------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/me/sessions`             | Optional `limit` (1–50), `cursor`, `outcome_status` | `200` with `sessions` and `next_cursor`                        | Signed-in participants see their own session list. Invalid filters return `422`.                                                                                      |
+| `GET /api/v1/sessions/{id}`           | Session UUID                                        | `200` with `session`                                           | Signed-in participants only. Missing or inaccessible sessions return `404`.                                                                                           |
+| `POST /api/v1/sessions/{id}/outcomes` | `{ "happened": true }` or `{ "happened": false }`   | `201` with the caller’s `outcome` and updated `outcome_status` | Signed-in participants after the scheduled end. Missing or inaccessible sessions return `404`. Early or duplicate reports return `409`. Invalid answers return `422`. |
+
+Each participant can submit one report. One report sets the session to `awaiting_other`. Two positive reports set it to `completed`, two negative reports set it to `not_completed`, and disagreement sets it to `needs_verification`. Session reads include the caller’s own report and the shared status.
+
+For skill or language matching, `POST /api/v1/matches` accepts the optional `include_recurring: true` flag. The response can include `recurring_suggestions`, a map from candidate goal IDs to completed session counts. Both profiles must be active and discoverable, and suggestions are limited to current matches with shared weekly availability and at least two confirmed sessions together for the selected skill or language. If the history query fails, `recurring_unavailable: true` is returned alongside the ordinary matches.
