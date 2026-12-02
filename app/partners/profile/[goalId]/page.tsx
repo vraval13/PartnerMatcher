@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { fetchVerifiedStudents } from "@/lib/verification/http";
+import { PageLayout } from "@/app/components/PageLayout";
 import PartnerProfileClient from "./PartnerProfileClient";
 
 export const instant = false;
@@ -45,10 +46,12 @@ export default async function PartnerProfilePage({
   const verified = await fetchVerifiedStudents(db, [goal.user_id]);
 
   return (
-    <PartnerProfileClient
-      partner={goal}
-      initiallyFavorited={Boolean(favorite)}
-      verifiedDomain={verified.get(goal.user_id) ?? null}
-    />
+    <PageLayout user={user}>
+      <PartnerProfileClient
+        partner={goal}
+        initiallyFavorited={Boolean(favorite)}
+        verifiedDomain={verified.get(goal.user_id) ?? null}
+      />
+    </PageLayout>
   );
 }
