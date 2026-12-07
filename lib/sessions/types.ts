@@ -8,6 +8,19 @@ export const outcomeLabels = {
 
 export type OutcomeStatus = keyof typeof outcomeLabels;
 
+export type SessionExperienceStatus = "scheduled" | "active" | "ended";
+
+/** Derive the user-facing phase without persisting a value that can become stale. */
+export function getSessionExperienceStatus(
+  start: string,
+  end: string,
+  now = Date.now()
+): SessionExperienceStatus {
+  if (now < Date.parse(start)) return "scheduled";
+  if (now < Date.parse(end)) return "active";
+  return "ended";
+}
+
 export type SessionOutcome = {
   id: string;
   happened: boolean;
