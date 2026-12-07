@@ -26,6 +26,8 @@ connections──── connection_reads  (1:2, one per participant)            
 connections──── session_notes     (1:many)              Sprint 5 · US-27
 matching_goals── study_groups     (1:many, creator's goal)                   Sprint 5 · US-21
 study_groups ── study_group_members (1:3–5)             Sprint 5 · US-21
+study_groups ── group_messages    (1:many)              Sprint 5 · US-28
+study_groups ── group_reads       (1:many, one per member)                   Sprint 5 · US-28
 auth.users ──── notifications     (1:many, written by trigger)               Sprint 5 · US-19
 auth.users ──── student_verifications (1:1)             Sprint 5 · US-20
 auth.users ──── favorite_partners (1:many)              Sprint 3 · US-17
@@ -34,16 +36,17 @@ auth.users ──── match_scores      (many:many, user_a_id < user_b_id enfo
 
 ### Sprint 5 migrations (apply in filename order)
 
-| Migration                                                        | Story        | Adds                                                                                    |
-| ---------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------- |
-| `20261125000000_us09_duplicate_connection_prevention.sql`        | US-09        | `connections.goal_id` / `candidate_goal_id`, partial unique index for pending requests  |
-| `20261126000000_ai_topic_tags.sql`                               | US-26        | `matching_goals.topic_tags`, GIN index, keyword backfill                                |
-| `20261127180000_us21_group_study_sessions.sql`                   | US-21        | `study_groups`, `study_group_members`, group RPCs and count trigger                     |
-| `20261128000000_partner_chat.sql`                                | US-26        | `connection_messages`, `connection_reads`, `list_conversations()`, Realtime publication |
-| `20261129000000_session_notes.sql`                               | US-27        | `session_notes`                                                                         |
-| `20261129032746_us18_study_sessions_us14_recurring_partners.sql` | US-18, US-14 | `study_sessions`, `session_outcomes`, acceptance trigger, outcome + recurring RPCs      |
-| `20261130000000_us19_activity_notifications.sql`                 | US-19        | `create_connection_notification()` trigger function                                     |
-| `20261201000000_us20_student_verification.sql`                   | US-20        | `student_verifications`, `verified_students()`, `confirm_student_verification()`        |
+| Migration                                                        | Story        | Adds                                                                                                                                                |
+| ---------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261125000000_us09_duplicate_connection_prevention.sql`        | US-09        | `connections.goal_id` / `candidate_goal_id`, partial unique index for pending requests                                                              |
+| `20261126000000_ai_topic_tags.sql`                               | US-26        | `matching_goals.topic_tags`, GIN index, keyword backfill                                                                                            |
+| `20261127180000_us21_group_study_sessions.sql`                   | US-21        | `study_groups`, `study_group_members`, group RPCs and count trigger                                                                                 |
+| `20261128000000_partner_chat.sql`                                | US-26        | `connection_messages`, `connection_reads`, `list_conversations()`, Realtime publication                                                             |
+| `20261129000000_session_notes.sql`                               | US-27        | `session_notes`                                                                                                                                     |
+| `20261129032746_us18_study_sessions_us14_recurring_partners.sql` | US-18, US-14 | `study_sessions`, `session_outcomes`, acceptance trigger, outcome + recurring RPCs                                                                  |
+| `20261130000000_us19_activity_notifications.sql`                 | US-19        | `create_connection_notification()` trigger function                                                                                                 |
+| `20261201000000_us20_student_verification.sql`                   | US-20        | `student_verifications`, `verified_students()`, `confirm_student_verification()`                                                                    |
+| `20261206000000_us28_group_chat_video.sql`                       | US-28        | `group_messages`, `group_reads`, `is_study_group_member()`, membership notices, leave/remove RPCs, `list_study_group_chats()`, Realtime publication |
 
 ---
 
@@ -291,6 +294,40 @@ Unique on `(session_id, reporter_id)` — one immutable report per participant.
 
 **Functions** (security definer): `create_study_group(target_goal_id)` creates the group and adds the creator; `join_study_group(target_group_id)` locks the group row, checks capacity and goal compatibility, and inserts the membership (idempotent). Errors: `GROUP_GOAL_NOT_ELIGIBLE`, `GROUP_NOT_FOUND`, `GROUP_FULL`, `GROUP_NOT_ELIGIBLE`.
 
+US-28 adds a second read policy, `study_group_members_group_read`, so members of a group can see each other (names, join dates). Policies are OR'd, so the US-21 own-row policy still applies.
+
+---
+
+### `group_messages` / `group_reads` (Sprint 5 · US-28)
+
+Group chat for the members of a `study_groups` row. Everything is scoped by one predicate, `public.is_study_group_member(group_id)`.
+
+| `group_messages` column | Type                   | Notes                                                               |
+| ----------------------- | ---------------------- | ------------------------------------------------------------------- |
+| `id`                    | UUID PK                |                                                                     |
+| `group_id`              | UUID FK → study_groups | `on delete cascade`; indexed `(group_id, created_at desc, id desc)` |
+| `sender_id`             | UUID FK → auth.users   | Defaults to `auth.uid()`; `on delete set null`                      |
+| `kind`                  | TEXT                   | `text` \| `call` \| `system`; default `text`                        |
+| `body`                  | TEXT                   | 1–2000 characters after trimming (check constraint)                 |
+| `created_at`            | TIMESTAMPTZ            |                                                                     |
+
+Constraint `group_messages_author`: only a `system` line may be authorless, so a student's deleted account can't blank out an ordinary message's authorship.
+
+| `group_reads` column | Type                   | Notes                    |
+| -------------------- | ---------------------- | ------------------------ |
+| `group_id`           | UUID FK → study_groups | PK `(group_id, user_id)` |
+| `user_id`            | UUID FK → auth.users   | Defaults to `auth.uid()` |
+| `last_read_at`       | TIMESTAMPTZ            | Default `now()`          |
+
+**Functions:**
+
+- `is_study_group_member(target_group_id uuid) → boolean` (security definer, `search_path = ''`). Answers only "am I in this group?" — it takes no user argument. Security definer so the policies on `study_group_members` can use it without recursing into their own table.
+- `leave_study_group(target_group_id uuid) → uuid` (security definer). Writes the departure notice, then deletes the caller's `group_reads` and `study_group_members` rows. Errors: `GROUP_NOT_FOUND`, `NOT_GROUP_MEMBER`.
+- `remove_study_group_member(target_group_id uuid, target_user_id uuid) → uuid` (security definer). Creator only; refuses the caller themselves. Same write-then-delete order. Errors: `GROUP_NOT_FOUND`, `NOT_GROUP_OWNER`, `REMOVE_SELF_NOT_ALLOWED`, `NOT_GROUP_MEMBER`.
+- `list_study_group_chats() → table` (security **invoker**, so RLS still filters every row). Returns the caller's groups with the last message and an `unread_count` measured from `group_reads.last_read_at`, or from `joined_at` for a group never opened.
+
+**Realtime:** `group_messages` and `group_reads` are added to the `supabase_realtime` publication, so members get new messages without a refresh and a student who left stops receiving them (Postgres Changes are filtered per subscriber by RLS). `study_group_members` is deliberately **not** published: Supabase does not apply RLS to DELETE events, so publishing it would broadcast every "student X left group Y" pair to any subscriber.
+
 ---
 
 ### `session_feedback` (📋 planned — not implemented)
@@ -404,6 +441,7 @@ Both functions use `SECURITY DEFINER SET search_path = public`.
 | --------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
 | `create_study_session_on_acceptance` → `study_session_private.on_connection_accepted()` | `connections` AFTER INSERT OR UPDATE OF status, when `accepted` | US-18: creates the `study_sessions` row for a timed request |
 | `study_group_member_count` → `sync_study_group_participant_count()`                     | `study_group_members` AFTER INSERT/DELETE                       | US-21: keeps `study_groups.participant_count` in sync       |
+| `study_group_join_notice` → `announce_study_group_join()`                               | `study_group_members` AFTER INSERT                              | US-28: writes the `system` "joined the study group" line    |
 | `create_connection_notification()` (see warning above)                                  | `connections` AFTER INSERT/UPDATE                               | US-19: writes activity notifications                        |
 
 ---
@@ -422,7 +460,9 @@ RLS is enabled on every table, including all Sprint 5 tables. Summary:
 | `study_sessions`        | Participants (requester / receiver)                            | None — created by trigger only (US-18)                      |
 | `session_outcomes`      | Own reports only                                               | None — `record_session_outcome()` RPC only (US-18)          |
 | `study_groups`          | Any authenticated user                                         | None — `create_study_group()` RPC only (US-21)              |
-| `study_group_members`   | Own membership rows                                            | None — RPCs only; `anon` revoked (US-21)                    |
+| `study_group_members`   | Own rows + fellow members of your groups (US-28)               | None — RPCs only; `anon` revoked (US-21)                    |
+| `group_messages`        | Current members of the group (US-28)                           | Insert as self, `text`/`call` only; immutable (US-28)       |
+| `group_reads`           | Current members of the group (US-28)                           | Own marker only; no delete grant (US-28)                    |
 | `student_verifications` | Own row (no `token_hash`)                                      | None — service-role route handlers only (US-20)             |
 | `profiles`              | Own row + all discoverable profiles                            | Own row only                                                |
 | `courses`               | Public (everyone)                                              | Authenticated users (INSERT/UPDATE for onboarding)          |
@@ -449,4 +489,4 @@ Supabase Dashboard → Settings → Database → Backups → Create a backup.
 
 ---
 
-_Last updated: 2026-12-01 (Sprint 5 schema — chat, meeting notes, study sessions & outcomes, groups, notification trigger, student verification)._
+_Last updated: 2026-12-06 (Sprint 5 schema — chat, meeting notes, study sessions & outcomes, groups, notification trigger, student verification, group chat & group video)._

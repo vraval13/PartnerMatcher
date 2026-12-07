@@ -5,6 +5,28 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.14.0] — 2026-12-06 (Sprint 5 · US-28 Group Chat & Group Video)
+
+### Added
+
+- **US-28 — Group chat and video for study groups** (`/groups/[id]`, `/groups/[id]/meet`). Restricted to current members of a US-21 study group (AC1–AC4).
+  - Migration `20261206000000_us28_group_chat_video.sql` adds `group_messages` (`text` / `call` / `system`, 1–2000 characters, immutable) and `group_reads` (one marker per member).
+  - Every policy resolves membership through `is_study_group_member(group_id)` — security definer with no user argument, so it can only answer "am I in this group?" and the policies on `study_group_members` don't recurse. Members may now also read each other's membership rows (`study_group_members_group_read`).
+  - `leave_study_group(group_id)` and `remove_study_group_member(group_id, user_id)` (creator only, never yourself) write the `system` departure line **before** deleting the membership row. Joining is announced by the `study_group_join_notice` trigger. The errors are `GROUP_NOT_FOUND`, `NOT_GROUP_MEMBER`, `NOT_GROUP_OWNER` and `REMOVE_SELF_NOT_ALLOWED`.
+  - `list_study_group_chats()` (security invoker) returns the caller's group chats with the last message and an unread count.
+  - API (`lib/groups/*`): `GET /api/v1/groups`, `GET|POST /api/v1/groups/[id]/messages`, `POST /api/v1/groups/[id]/read`, `GET|DELETE /api/v1/groups/[id]/members`, `POST /api/v1/groups/[id]/leave`, `POST /api/v1/groups/[id]/call`. A non-member gets `404 GROUP_NOT_FOUND` (ids can't be probed); a former member gets `403 NOT_GROUP_MEMBER`. Sending is limited to 30/min and starting meetings to 10/min.
+  - Group video reuses the US-26 LiveKit signer with a deterministic room per group (`pm-group-<id>`, 2-hour token, no `roomCreate` / `roomList` / `roomAdmin`), so all members meet in one call instead of in pairs. Starting a meeting posts a **Join** card in the chat.
+  - Realtime: `group_messages` and `group_reads` join the `supabase_realtime` publication. `study_group_members` is deliberately **not** published, because Supabase does not apply RLS to DELETE events and publishing it would broadcast every "student X left group Y" pair. Rosters refresh from the `system` notices instead, plus a 30-second poll so a removed member's open tab closes itself.
+  - `/groups` cards now show **Open group chat** (with an unread badge) and **Video call** for groups you're in, and keep **Join group** for the rest.
+  - New tests: `tests/group-chat.test.ts` (16 handler tests) and `tests/group-chat-database.test.ts` (1 real-Postgres RLS test covering non-member denial, sender spoofing, immutability and revocation on leave/removal). The suite is now **341 tests in 30 files**.
+
+### Changed
+
+- `mergeMessages()` in `lib/chat/shared.ts` is now generic over `{ id, created_at }`, so group and one-to-one threads share one realtime merge.
+- `GroupsClient` no longer takes the unused `userId` prop.
+
+---
+
 ## [0.13.1] — 2026-12-01 (Sprint 5 · documentation consolidation)
 
 ### Changed

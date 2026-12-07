@@ -284,6 +284,15 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 - Joining is safe under concurrency (row lock) and re-joining is a no-op
 - Implemented as Supabase RPCs (`create_study_group`, `join_study_group`); no sidebar link yet — open `/groups` directly
 
+### ✅ Group Chat & Group Video (`/groups/[id]`, `/groups/[id]/meet`) — US-28
+
+- **Members only.** Every group chat and group meeting page loads behind one server-side membership check, and RLS repeats it in the database. A student who is eligible to join but hasn't is told the group doesn't exist (`404`), so group ids can't be probed; a student who _was_ a member gets a clear "Group access ended" panel (`403 NOT_GROUP_MEMBER`)
+- **Group chat.** `/groups` cards show **Open group chat** with an unread badge for groups you're in. The thread has day separators, paginated history, a 2000-character composer (Enter to send), and a member panel with join dates
+- **Realtime.** New messages arrive over Supabase Realtime (`group_messages` Postgres Changes) with no refresh; because Realtime applies RLS per subscriber, a student who leaves or is removed stops receiving them immediately
+- **Group video.** **Video call** signs a short-lived LiveKit token for the group's single room (`pm-group-<id>`), so all members meet in one call rather than in pairs. Starting a meeting posts a **Join** card in the chat
+- **Membership changes.** Joining, leaving and removal each write a grey `system` line in the thread, so the roster and the history stay in step. **Leave group** is open to anyone; **Remove** is shown to the group's creator only, and never for themselves
+- **Revocation is one step.** Leaving or being removed deletes the membership row, which revokes reading, sending, realtime delivery and video tokens at once. The removed student's open tab notices within 30 seconds (roster poll) or on their next action
+
 ### 📋 Study Session Scheduling (remaining)
 
 - Online (meeting URL) or in-person (location text) on a session
@@ -329,7 +338,7 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 
 ## Phase 5 — Advanced Ideas 💡
 
-- ~~**Group Study Rooms**~~ — shipped as US-21 small group study sessions (3–5 students); invite codes and group chat still ideas
+- ~~**Group Study Rooms**~~ — shipped as US-21 small group study sessions (3–5 students) and US-28 group chat and group video; invite codes are still an idea
 - ~~**AI Study Session Assistant**~~ — shipped as US-27 Study Buddy and AI meeting notes
 - **Course Integration** — import from NYU Albert / Canvas via OAuth
 - **Real-time Presence** — "online now" indicator via Supabase Realtime
@@ -341,9 +350,9 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 
 - No tutoring marketplace (no payments, no paid tutors)
 - No general social network (no public posts, no followers)
-- No public group chat or open forums — chat is one-to-one between accepted partners only
+- No public group chat or open forums — chat is one-to-one between accepted partners, or private to the members of a study group (US-28)
 - No storage of call audio or video — LiveKit calls are live only; only the AI notes a student chooses to generate are saved
 
 ---
 
-_Last updated: 2026-12-01 (Sprint 5: US-09, US-10, US-26, US-27, US-14, US-18, US-19, US-20, US-21)._
+_Last updated: 2026-12-06 (Sprint 5: US-09, US-10, US-26, US-27, US-14, US-18, US-19, US-20, US-21, US-28)._
