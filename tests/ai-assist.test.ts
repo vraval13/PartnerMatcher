@@ -1,5 +1,5 @@
 /**
- * AI assists (Sprint 5b)
+ * AI assists (Sprint 5 · US-26)
  *
  * Smart Connect (draft a connection request)
  *   SC1: only real shared windows are offered; the AI picks one by index and

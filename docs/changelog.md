@@ -5,7 +5,118 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.12.0] — 2026-11-28 (Study Buddy agent & AI session notes)
+## [0.15.0] — 2026-12-06 (Sprint 5 · US-29 Session Reminders)
+
+### Added
+
+- **US-29 — Session reminders.** Every participant of an upcoming session is reminded at their own lead time, and moves and cancellations are announced immediately (AC1–AC4).
+  - Migration `20261207000000_us29_session_reminders.sql` adds `notification_preferences` (own-row RLS; a missing row means "reminders on, 60 minutes before", so nothing needs back-filling), `study_group_meetings` (members read, RPCs write), `session_reminders` (the dispatcher's log) and `study_sessions.cancelled_at` / `cancelled_by` / `rescheduled_at`, plus the private `reminder_private` schema of formatting helpers.
+  - `dispatch_session_reminders(now)` is the engine: it **claims** a `session_reminders` row before writing the notification, so running the job twice, late, or from two schedulers cannot double-remind. Keying the log on `(user, kind, session, starts_at)` is what makes AC3 work without deletes — a moved session earns a fresh reminder, a cancelled one is skipped, and the old row stays as history. It is `SECURITY DEFINER`, revoked from `anon` / `authenticated` and granted to `service_role` only, because it writes notifications for other students.
+  - A reminder names the date, start time, duration and the partner or group (AC2), rendered in the **reader's own** `profiles.timezone`, and carries `meeting_path` so the notification links straight into the video room.
+  - `reschedule_study_session()` and `cancel_study_session()` let either participant move or call off a partner session (AC3); `schedule_group_meeting()`, `reschedule_group_meeting()` and `cancel_group_meeting()` do the same for a study group, restricted to the host or the group's owner, and each writes a `system` line in the group chat as well as a notification per member. Errors: `SESSION_NOT_FOUND`, `SESSION_CANCELLED`, `SESSION_ENDED`, `SCHEDULE_IN_PAST`, `INVALID_SCHEDULE`, `MEETING_NOT_FOUND`, `NOT_MEETING_HOST`, `MEETING_CANCELLED`, `MEETING_ENDED`, `TOPIC_TOO_LONG`, `NOT_GROUP_MEMBER`.
+  - API: `GET|PATCH /api/v1/me/preferences`, `GET|POST /api/v1/groups/[id]/meetings`, `PATCH|DELETE /api/v1/groups/[id]/meetings/[meetingId]`, `PATCH|DELETE /api/v1/sessions/[id]`, and `GET|POST /api/v1/cron/session-reminders` (Bearer `CRON_SECRET`, compared in constant time; without the secret configured the route refuses to run instead of dispatching unauthenticated).
+  - `vercel.json` runs the dispatcher every 5 minutes.
+  - UI: a **Session reminders** panel on `/notifications` (on/off plus 10 min · 15 min · 30 min · 1 hour · 2 hours · 1 day, with optimistic save and rollback), **Move** / **Cancel** on each upcoming session on `/sessions`, and a group-session panel on `/groups/[id]` that schedules, moves and cancels from inside the chat.
+  - `study_session_private.record_outcome()` (US-18) is re-created with one extra guard: a cancelled session raises `PT409 SESSION_CANCELLED`.
+  - New env var (server only): `CRON_SECRET`.
+  - New tests: `tests/session-reminders.test.ts` (24 handler tests across preferences, partner reschedule/cancel, group meetings, the cron route and the session list) and `tests/session-reminders-database.test.ts` (3 real-Postgres tests: the dispatcher fires once at the lead time with the session's details, rescheduling re-arms the reminder while cancelling suppresses it, and a group session reminds every current member). The suite is now **368 tests in 32 files**.
+
+### Changed
+
+- `GET /api/v1/me/sessions` now also returns `duration_minutes`, `cancelled_at`, `rescheduled_at`, `can_reschedule`, `can_cancel`, `meeting_path` and `reminder_sent_at`. `reminder_sent_at` is the caller's own reminder for the session's **current** start time, so a session that has been moved reads as not reminded yet.
+- Turning reminders off silences the `session_reminder` type only. "Session moved" and "session cancelled" still arrive, because missing those would mean showing up to a session that is no longer there.
+
+---
+
+## [0.14.0] — 2026-12-06 (Sprint 5 · US-28 Group Chat & Group Video)
+
+### Added
+
+- **US-28 — Group chat and video for study groups** (`/groups/[id]`, `/groups/[id]/meet`). Restricted to current members of a US-21 study group (AC1–AC4).
+  - Migration `20261206000000_us28_group_chat_video.sql` adds `group_messages` (`text` / `call` / `system`, 1–2000 characters, immutable) and `group_reads` (one marker per member).
+  - Every policy resolves membership through `is_study_group_member(group_id)` — security definer with no user argument, so it can only answer "am I in this group?" and the policies on `study_group_members` don't recurse. Members may now also read each other's membership rows (`study_group_members_group_read`).
+  - `leave_study_group(group_id)` and `remove_study_group_member(group_id, user_id)` (creator only, never yourself) write the `system` departure line **before** deleting the membership row. Joining is announced by the `study_group_join_notice` trigger. The errors are `GROUP_NOT_FOUND`, `NOT_GROUP_MEMBER`, `NOT_GROUP_OWNER` and `REMOVE_SELF_NOT_ALLOWED`.
+  - `list_study_group_chats()` (security invoker) returns the caller's group chats with the last message and an unread count.
+  - API (`lib/groups/*`): `GET /api/v1/groups`, `GET|POST /api/v1/groups/[id]/messages`, `POST /api/v1/groups/[id]/read`, `GET|DELETE /api/v1/groups/[id]/members`, `POST /api/v1/groups/[id]/leave`, `POST /api/v1/groups/[id]/call`. A non-member gets `404 GROUP_NOT_FOUND` (ids can't be probed); a former member gets `403 NOT_GROUP_MEMBER`. Sending is limited to 30/min and starting meetings to 10/min.
+  - Group video reuses the US-26 LiveKit signer with a deterministic room per group (`pm-group-<id>`, 2-hour token, no `roomCreate` / `roomList` / `roomAdmin`), so all members meet in one call instead of in pairs. Starting a meeting posts a **Join** card in the chat.
+  - Realtime: `group_messages` and `group_reads` join the `supabase_realtime` publication. `study_group_members` is deliberately **not** published, because Supabase does not apply RLS to DELETE events and publishing it would broadcast every "student X left group Y" pair. Rosters refresh from the `system` notices instead, plus a 30-second poll so a removed member's open tab closes itself.
+  - `/groups` cards now show **Open group chat** (with an unread badge) and **Video call** for groups you're in, and keep **Join group** for the rest.
+  - New tests: `tests/group-chat.test.ts` (16 handler tests) and `tests/group-chat-database.test.ts` (1 real-Postgres RLS test covering non-member denial, sender spoofing, immutability and revocation on leave/removal). The suite is now **341 tests in 30 files**.
+
+### Changed
+
+- `mergeMessages()` in `lib/chat/shared.ts` is now generic over `{ id, created_at }`, so group and one-to-one threads share one realtime merge.
+- `GroupsClient` no longer takes the unused `userId` prop.
+
+---
+
+## [0.13.1] — 2026-12-01 (Sprint 5 · documentation consolidation)
+
+### Changed
+
+- **Sprint history consolidated.** "Sprint 5b", "Sprint 6" and "Sprint 7" were never separate sprints. All of this work belongs to **Sprint 5**, which covers US-09, US-10, US-26 (new), US-27 (new), US-14, US-18, US-19, US-20 and US-21. Updated in `README.md` and `docs/*`.
+- **New story numbers.** AI topic tags, Gemini Assist (Smart Connect and goal from one sentence), partner chat and video meetings, and the availability redesign are grouped under **US-26**. Study Buddy and the AI meeting notes are grouped under **US-27**.
+- **Docs now cover US-14, US-18, US-19 and US-21.** These were merged without documentation. The schema, API, pages and RLS are now described in `features.md`, `api.md`, `database.md` and `architecture.md`.
+- **Deployment guide.** The SMTP example now uses Gmail with an App Password (`smtp.gmail.com:465`), which the team uses. Resend stays as an alternative.
+- **Test count corrected.** The suite has **324 tests in 28 files**. US-19 and US-21 have no automated tests yet.
+
+---
+
+## [0.13.0] — 2026-12-01 (Sprint 5 · US-20 Verify Student Identity)
+
+### Added
+
+- **Student verification card** on `/profile`. The student enters their institutional email and gets a single-use link that lasts 1 hour (AC1).
+  - Addresses outside the institution's domains are rejected and nothing is stored (AC3).
+  - The card shows the accepted domains, a pending state with resend (60 s cool-down, 5 emails per day), and an option to change the address.
+- **`/verify-student`** confirm page. It works signed out, and a button confirms the link so that email scanners can't use up the token. Confirming marks the profile verified (AC2).
+- **Verified student badge** (`VerifiedBadge`) on the profile card, on partner match cards and on partner profiles.
+  - `POST /api/v1/matches` returns `verified_students`.
+  - The partner preview returns `profile.verified_domain`.
+- API routes `GET|POST /api/v1/verification` and `POST /api/v1/verification/confirm` (`lib/verification/*`). Email is sent over SMTP with nodemailer. Without SMTP, in development the link goes to the server log.
+- Migration `20261201000000_us20_student_verification.sql` adds the `student_verifications` table (RLS, read-own only, no client writes), plus `verified_students()` and `confirm_student_verification()` (service role only).
+- New env vars (server only): `APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE`.
+- New tests: `tests/student-verification.test.ts` (10) and `tests/student-verification-database.test.ts` (1, real Postgres RLS).
+
+### Fixed
+
+- `tests/matching-http.test.ts` US-15: the mock now answers the `matching_goal_is_paused` RPC. The test had been failing since the pause check was added.
+
+---
+
+## [0.12.1] — 2026-11-30 (Sprint 5 · US-21, US-18, US-14, US-19, US-26 availability redesign)
+
+### Added
+
+- **US-21 — Small group study sessions** (`/groups`).
+  - Migration `20261127180000_us21_group_study_sessions.sql` adds `study_groups` (capacity 3–5, default 5; `participant_count` kept in sync by the `study_group_member_count` trigger) and `study_group_members`.
+  - `create_study_group(target_goal_id)` and `join_study_group(target_group_id)` are security-definer RPCs. Joining locks the group row and is idempotent. The errors are `GROUP_GOAL_NOT_ELIGIBLE`, `GROUP_NOT_FOUND`, `GROUP_FULL` and `GROUP_NOT_ELIGIBLE`.
+  - RLS: any signed-in student can read groups, and members can read only their own membership rows. There are no direct writes, and anonymous access is revoked.
+- **US-18 — Record session outcome** (`/sessions`, sidebar "Study Sessions").
+  - Migration `20261129032746_us18_study_sessions_us14_recurring_partners.sql` adds `study_sessions` (one per accepted request that has a proposed time, created by the `create_study_session_on_acceptance` trigger, with earlier accepted requests backfilled) and `session_outcomes` (one immutable report per participant).
+  - The `record_session_outcome()` RPC sets `outcome_status`: `awaiting_other`, `completed`, `not_completed` or `needs_verification`.
+  - API: `GET /api/v1/me/sessions`, `GET /api/v1/sessions/[id]` and `POST /api/v1/sessions/[id]/outcomes` (`lib/sessions/*`). The errors are 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ENDED` / `OUTCOME_ALREADY_RECORDED` and 422 `INVALID_OUTCOME` / `INVALID_FILTER`.
+  - Tests: `tests/study-sessions-database.test.ts` (2) and `tests/session-outcomes-http.test.ts` (2).
+- **US-14 — Recurring practice partner suggestion.**
+  - `POST /api/v1/matches` accepts `include_recurring: true` and returns `recurring_suggestions` and `recurring_unavailable`. A partner qualifies after at least 2 completed sessions on the same skill, as long as both profiles are discoverable and not paused.
+  - The `recurring_practice_partners(goal_id)` RPC is in the US-18 migration.
+  - The match card shows a "Keep practicing together" banner. A new test was added to `tests/matching-http.test.ts`.
+- **US-19 — Activity notifications** (`/notifications`, sidebar "Notifications").
+  - Migration `20261130000000_us19_activity_notifications.sql` adds the `create_connection_notification()` trigger. It creates a notification when a request is sent, accepted, declined or cancelled, with metadata `{connection_id, actor_id, event}`.
+  - API: `GET /api/v1/notifications` (newest 50) and `PATCH /api/v1/notifications/[id]` (mark as read).
+  - The page groups notifications by Today / Yesterday / This week / Earlier, with an All / Unread filter, "Mark all as read" and empty states.
+- **US-26 — Availability redesign** (`app/availability/AvailabilityClient.tsx`).
+  - A goal picker, stat tiles (weekly slots, hours per week, days covered), slots grouped by day with edit and delete, and an add/edit form with a timezone list and inline validation.
+  - A loading skeleton and empty states. It uses `PATCH|DELETE /api/v1/matching-goals/[goalId]/availability/[slotId]`.
+
+### Fixed
+
+- **US-15** — partner previews are now blocked when the candidate's matching is paused.
+- Mobile layout fixes across the authenticated pages, and a notifications page layout fix.
+
+---
+
+## [0.12.0] — 2026-11-28 (Sprint 5 · US-27 Study Buddy agent & AI meeting notes)
 
 ### Added
 
@@ -24,11 +135,11 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
   - `GET|POST /api/v1/connections/[id]/notes` and `DELETE /api/v1/connections/[id]/notes/[noteId]` (`lib/ai/session-notes.ts`) return 409 (`CHAT_CLOSED`), 422 (`NOTES_TOO_LONG` or `NOT_ENOUGH_CONTENT`) or 429 (5 requests per minute).
 - **Study Buddy** entry in the sidebar.
 - Migration `20261129000000_session_notes.sql` adds the `session_notes` table with RLS: participants can read, only the author on an accepted connection can insert, and only the author can delete.
-- New tests: `tests/agent.test.ts` (14), `tests/session-notes.test.ts` (9) and `tests/session-notes-database.test.ts` (1, real Postgres RLS). The total is now **307 tests**.
+- New tests: `tests/agent.test.ts` (15), `tests/session-notes.test.ts` (9) and `tests/session-notes-database.test.ts` (1, real Postgres RLS).
 
 ---
 
-## [0.11.0] — 2026-11-28 (Partner Chat & Live Meetings)
+## [0.11.0] — 2026-11-28 (Sprint 5 · US-26 Partner Chat & Video Meetings)
 
 ### Added
 
@@ -51,7 +162,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.10.0] — 2026-11-28 (Smart Connect & Goal from One Sentence)
+## [0.10.0] — 2026-11-28 (Sprint 5 · US-26 Gemini Assist: Smart Connect & Goal from One Sentence)
 
 ### Added
 
@@ -72,7 +183,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.9.0] — 2026-11-26 (AI Topic Tags)
+## [0.9.0] — 2026-11-26 (Sprint 5 · US-26 AI Topic Tags)
 
 ### Added
 
@@ -91,7 +202,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.8.1] — 2026-11-25 (US-10 — View Sent Connection Requests)
+## [0.8.1] — 2026-11-25 (Sprint 5 · US-10 View Sent Connection Requests)
 
 ### Added
 
@@ -105,7 +216,7 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
-## [0.8.0] — 2026-11-25 (US-09 — Duplicate Connection Request Prevention)
+## [0.8.0] — 2026-11-25 (Sprint 5 · US-09 Duplicate Connection Request Prevention)
 
 ### Added
 

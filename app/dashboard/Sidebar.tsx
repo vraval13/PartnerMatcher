@@ -49,6 +49,13 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
           <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
         </svg>
       );
+    case "bell":
+      return (
+        <svg {...common}>
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+        </svg>
+      );
     case "chat":
       return (
         <svg {...common}>
@@ -88,6 +95,15 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
       return (
         <svg {...common}>
           <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      );
+    case "group":
+      return (
+        <svg {...common}>
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
         </svg>
       );
     case "close":
@@ -179,8 +195,9 @@ export function Sidebar({ user, onSignOut }: { user: User; onSignOut: () => void
     { label: "Study Partners", href: "/partners", icon: "users" },
     { label: "Availability", href: "/availability", icon: "clock" },
     { label: "Requests", href: "/requests", icon: "inbox" },
-    { label: "Notifications", href: "/notifications", icon: "inbox" },
+    { label: "Notifications", href: "/notifications", icon: "bell" },
     { label: "Study Sessions", href: "/sessions", icon: "clock" },
+    { label: "Study Groups", href: "/groups", icon: "group" },
     { label: "Messages", href: "/messages", icon: "chat" },
     { label: "Study Buddy", href: "/assistant", icon: "sparkles" },
     { label: "My Courses", href: "/profile/courses", icon: "book" },

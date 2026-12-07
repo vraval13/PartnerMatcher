@@ -446,8 +446,14 @@ test("US-06 invalid window fails before fetching candidates", async () => {
 });
 
 test("US-15 previews only matching information and rejects stale or foreign goals", async () => {
-  const client = (candidate: unknown, owned: unknown = exam) =>
+  const client = (
+    candidate: unknown,
+    owned: unknown = exam,
+    rpc: { paused?: boolean; verified?: unknown[] } = {}
+  ) =>
     db((url) => {
+      if (url.pathname.endsWith("/rpc/matching_goal_is_paused")) return rpc.paused ?? false;
+      if (url.pathname.endsWith("/rpc/verified_students")) return rpc.verified ?? [];
       if (url.searchParams.get("id") === `eq.${goalId}`) {
         assert.equal(url.searchParams.get("user_id"), `eq.${id}`);
         return owned;
@@ -468,10 +474,19 @@ test("US-15 previews only matching information and rejects stale or foreign goal
       overlapping_slots: [{ start: "2026-11-23T14:00:00.000Z", end: "2026-11-23T16:00:00.000Z" }],
     },
   });
+  // US-20: a verified partner's preview carries the email domain for the badge.
+  const verified = await previewPartner(
+    client(peer, exam, { verified: [{ user_id: peer.user_id, email_domain: "nyu.edu" }] }),
+    goalId,
+    peer.id,
+    now
+  );
+  assert.equal((await verified.json()).profile.verified_domain, "nyu.edu");
   for (const dbClient of [
     client({ ...peer, is_listed: false }),
     client(null),
     client(peer, null),
+    client(peer, exam, { paused: true }),
   ]) {
     assert.equal((await previewPartner(dbClient, goalId, peer.id, now)).status, 404);
   }
@@ -513,6 +528,14 @@ test("US-14: recurring suggestions are limited to eligible matches with two conf
         { partner_id: "unavailable-partner", completed_sessions: 8 },
       ];
     }
+    if (url.pathname.endsWith("/rpc/verified_students")) {
+      // US-20: only ranked matches are looked up.
+      assert.deepEqual(JSON.parse(String(init?.body)).p_user_ids.sort(), [
+        "one-session",
+        "prior-partner",
+      ]);
+      return [{ user_id: "prior-partner", email_domain: "nyu.edu" }];
+    }
     return url.searchParams.has("id") ? practice : candidates;
   });
   const response = await findMatches(
@@ -523,6 +546,7 @@ test("US-14: recurring suggestions are limited to eligible matches with two conf
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.deepEqual(body.recurring_suggestions, { eligible: 2 });
+  assert.deepEqual(body.verified_students, { eligible: "nyu.edu" });
   assert.deepEqual(
     body.matches.map((match: { candidate_goal_id: string }) => match.candidate_goal_id),
     ["eligible", "new"]

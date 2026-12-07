@@ -8,8 +8,9 @@ import {
 } from "./types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// One literal, so supabase-js can still infer the row shape from it.
 const selection =
-  "id,request_id,requester_id,receiver_id,session_topic,proposed_start,proposed_end,outcome_status,session_outcomes(id,happened,submitted_at)";
+  "id,request_id,requester_id,receiver_id,session_topic,proposed_start,proposed_end,outcome_status,cancelled_at,rescheduled_at,session_outcomes(id,happened,submitted_at)";
 
 type SessionRow = {
   id: string;
@@ -20,6 +21,8 @@ type SessionRow = {
   proposed_start: string;
   proposed_end: string;
   outcome_status: OutcomeStatus;
+  cancelled_at: string | null;
+  rescheduled_at: string | null;
   session_outcomes: SessionOutcome[];
 };
 
@@ -29,6 +32,17 @@ const outcomeErrors = {
   SESSION_NOT_FOUND: [404, "Study session not found."],
   SESSION_NOT_ENDED: [409, "You can report the outcome after the session ends."],
   OUTCOME_ALREADY_RECORDED: [409, "You already reported this session."],
+  SESSION_CANCELLED: [409, "This session was cancelled."],
+} as const;
+
+/** US-29 AC 3 — errors raised by reschedule_study_session / cancel_study_session. */
+const scheduleErrors = {
+  SIGN_IN_REQUIRED: [401, "Sign in to manage your study sessions."],
+  SESSION_NOT_FOUND: [404, "Study session not found."],
+  SESSION_CANCELLED: [409, "This session was already cancelled."],
+  SESSION_ENDED: [409, "This session has already ended."],
+  INVALID_SCHEDULE: [422, "The session must end after it starts."],
+  SCHEDULE_IN_PAST: [422, "Pick a start time in the future."],
 } as const;
 
 function reply(body: unknown, status = 200) {
@@ -42,6 +56,22 @@ function reject(code: keyof typeof outcomeErrors) {
 
 function storageError() {
   return reply({ error: "Study sessions are unavailable right now. Please try again later." }, 503);
+}
+
+function scheduleReject(code: keyof typeof scheduleErrors, field?: string) {
+  const [status, error] = scheduleErrors[code];
+  return reply(
+    { error, code, ...(field ? { field_errors: [{ field, message: error }] } : {}) },
+    status
+  );
+}
+
+function scheduleError(error: { message?: string; code?: string } | null) {
+  const text = `${error?.message ?? ""} ${error?.code ?? ""}`.toUpperCase();
+  for (const code of Object.keys(scheduleErrors) as (keyof typeof scheduleErrors)[]) {
+    if (text.includes(code)) return scheduleReject(code);
+  }
+  return storageError();
 }
 
 async function currentUser(db: SupabaseClient) {
@@ -63,19 +93,49 @@ async function publicSessions(db: SupabaseClient, rows: SessionRow[], userId: st
     }
   }
 
+  // US-29 AC 1 — the viewer's own reminder for each session's current start
+  // time. RLS on session_reminders keeps this to their own log; there is no FK
+  // to embed through, because the log covers partner and group sessions alike.
+  const reminders = new Map<string, string>();
+  if (rows.length) {
+    const { data } = await db
+      .from("session_reminders")
+      .select("session_id,starts_at,sent_at")
+      .eq("session_kind", "partner")
+      .in(
+        "session_id",
+        rows.map((row) => row.id)
+      );
+    for (const row of data ?? []) {
+      reminders.set(`${row.session_id}|${Date.parse(row.starts_at)}`, row.sent_at);
+    }
+  }
+
   const now = Date.now();
   return rows.map((row): StudySession => {
     const mine = row.session_outcomes[0] ?? null;
+    const cancelled = row.cancelled_at !== null;
+    const ended = Date.parse(row.proposed_end) <= now;
     return {
       id: row.id,
-      connection_id: row.request_id,
+      request_id: row.request_id,
       topic: row.session_topic,
       partner_name: names.get(partnerId(row, userId)) ?? null,
       proposed_start: row.proposed_start,
       proposed_end: row.proposed_end,
+      duration_minutes: Math.max(
+        1,
+        Math.round((Date.parse(row.proposed_end) - Date.parse(row.proposed_start)) / 60_000)
+      ),
       outcome_status: row.outcome_status,
       my_outcome: mine,
-      can_report: !mine && Date.parse(row.proposed_end) <= now,
+      can_report: !mine && ended && !cancelled,
+      cancelled_at: row.cancelled_at,
+      rescheduled_at: row.rescheduled_at,
+      can_reschedule: !cancelled && !ended,
+      can_cancel: !cancelled && !ended,
+      meeting_path: cancelled || ended ? null : `/meet/${row.request_id}`,
+      reminder_sent_at: reminders.get(`${row.id}|${Date.parse(row.proposed_start)}`) ?? null,
     };
   });
 }
@@ -160,6 +220,70 @@ export async function getStudySession(db: SupabaseClient, id: string) {
 
     const [session] = await publicSessions(db, [data as SessionRow], userId);
     return reply({ session });
+  } catch {
+    return storageError();
+  }
+}
+
+/**
+ * US-29 AC 3 — move a session. Either participant may, the other is notified
+ * of the new details, and the reminder for the new start time follows from the
+ * dispatcher (the old one stays in the log, so the move cannot double-remind).
+ */
+export async function rescheduleStudySession(
+  db: SupabaseClient,
+  id: string,
+  request: Request,
+  now = new Date()
+) {
+  try {
+    if (!(await currentUser(db))) return reject("SIGN_IN_REQUIRED");
+    if (!UUID.test(id)) return reject("SESSION_NOT_FOUND");
+
+    const body = await request.json().catch(() => null);
+    const rawStart = body?.proposed_start;
+    const rawEnd = body?.proposed_end;
+    if (typeof rawStart !== "string" || Number.isNaN(Date.parse(rawStart))) {
+      return scheduleReject("INVALID_SCHEDULE", "proposed_start");
+    }
+    if (typeof rawEnd !== "string" || Number.isNaN(Date.parse(rawEnd))) {
+      return scheduleReject("INVALID_SCHEDULE", "proposed_end");
+    }
+    const start = Date.parse(rawStart);
+    const end = Date.parse(rawEnd);
+    if (end <= start) return scheduleReject("INVALID_SCHEDULE", "proposed_end");
+    if (start <= now.getTime()) return scheduleReject("SCHEDULE_IN_PAST", "proposed_start");
+
+    const { data, error } = await db.rpc("reschedule_study_session", {
+      p_session_id: id,
+      p_start: new Date(start).toISOString(),
+      p_end: new Date(end).toISOString(),
+    });
+    if (error) return scheduleError(error);
+    return reply({
+      ...(data as Record<string, unknown>),
+      message: "Session moved. Your study partner has been notified.",
+    });
+  } catch {
+    return storageError();
+  }
+}
+
+/**
+ * US-29 AC 3 — cancel a session: the other participant is told, and no
+ * outdated reminder can go out, because the dispatcher skips cancelled rows.
+ */
+export async function cancelStudySession(db: SupabaseClient, id: string) {
+  try {
+    if (!(await currentUser(db))) return reject("SIGN_IN_REQUIRED");
+    if (!UUID.test(id)) return reject("SESSION_NOT_FOUND");
+
+    const { data, error } = await db.rpc("cancel_study_session", { p_session_id: id });
+    if (error) return scheduleError(error);
+    return reply({
+      ...(data as Record<string, unknown>),
+      message: "Session cancelled. Its reminders will not be sent.",
+    });
   } catch {
     return storageError();
   }
