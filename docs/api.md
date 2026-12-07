@@ -414,11 +414,15 @@ Errors:
 
 Accepted requests with a start and end time create a study session. Earlier accepted requests with time windows are included when the session migration is applied.
 
-| Route                                 | Request                                             | Success                                                        | Access and errors                                                                                                                                                     |
-| ------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/me/sessions`             | Optional `limit` (1–50), `cursor`, `outcome_status` | `200` with `sessions` and `next_cursor`                        | Signed-in participants see their own session list. Invalid filters return `422`.                                                                                      |
-| `GET /api/v1/sessions/{id}`           | Session UUID                                        | `200` with `session`                                           | Signed-in participants only. Missing or inaccessible sessions return `404`.                                                                                           |
-| `POST /api/v1/sessions/{id}/outcomes` | `{ "happened": true }` or `{ "happened": false }`   | `201` with the caller’s `outcome` and updated `outcome_status` | Signed-in participants after the scheduled end. Missing or inaccessible sessions return `404`. Early or duplicate reports return `409`. Invalid answers return `422`. |
+| Route                                 | Request                                             | Success                                                        | Access and errors                                                                                                                                                          |
+| ------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/me/sessions`             | Optional `limit` (1–50), `cursor`, `outcome_status` | `200` with `sessions` and `next_cursor`                        | Signed-in participants see their own session list. Invalid filters return `422`.                                                                                           |
+| `GET /api/v1/sessions/{id}`           | Session UUID                                        | `200` with `session`                                           | Signed-in participants only. Missing or inaccessible sessions return `404`.                                                                                                |
+| `POST /api/v1/sessions/{id}/outcomes` | `{ "happened": true }` or `{ "happened": false }`   | `201` with the caller’s `outcome` and updated `outcome_status` | Signed-in participants after the scheduled end. Missing or inaccessible sessions return `404`. Early or duplicate reports return `409`. Invalid answers return `422`.      |
+| `PATCH /api/v1/sessions/{id}`         | `{ "proposed_start": ISO, "proposed_end": ISO }`    | `200` with the new schedule and a message (US-29)              | Either participant, while the session is neither cancelled nor over. `401`, `404`, `409 SESSION_CANCELLED` / `SESSION_ENDED`, `422 INVALID_SCHEDULE` / `SCHEDULE_IN_PAST`. |
+| `DELETE /api/v1/sessions/{id}`        | —                                                   | `200 { cancelled: true, … }` (US-29)                           | Either participant. `401`, `404`, `409 SESSION_CANCELLED` / `SESSION_ENDED`.                                                                                               |
+
+Each session in the list also carries US-29 fields: `duration_minutes`, `cancelled_at`, `rescheduled_at`, `can_reschedule`, `can_cancel`, `meeting_path` (`/meet/<request_id>`, `null` once cancelled or over) and `reminder_sent_at` (the caller's own reminder for the session's **current** start time, so a moved session reads as not reminded yet).
 
 Each participant can submit one report. One report sets the session to `awaiting_other`. Two positive reports set it to `completed`, two negative reports set it to `not_completed`, and disagreement sets it to `needs_verification`. Session reads include the caller’s own report and the shared status.
 
@@ -435,7 +439,9 @@ Notifications are written only by the `create_connection_notification()` databas
 | `GET /api/v1/notifications`        | —       | `200 { notifications: [{ id, type, title, body, metadata, is_read, created_at }] }`, newest 50 | `401` signed out · `503` database error                                |
 | `PATCH /api/v1/notifications/[id]` | —       | `200 { notification: { id, is_read: true } }`                                                  | `401` signed out · `404` not found or not yours · `503` database error |
 
-`type` is `connection_request`, `connection_accepted`, `connection_rejected` or `system`. `metadata` is `{ connection_id, actor_id, event }`, where `event` is `connection_request`, `connection_accepted`, `connection_rejected` or `connection_cancelled`. "Mark all as read" on `/notifications` sends one `PATCH` per unread item.
+`type` is `connection_request`, `connection_accepted`, `connection_rejected`, `session_reminder`, `session_cancelled` or `system`. `metadata` is `{ connection_id, actor_id, event }`, where `event` is `connection_request`, `connection_accepted`, `connection_rejected` or `connection_cancelled`. "Mark all as read" on `/notifications` sends one `PATCH` per unread item.
+
+US-29 adds reminder and schedule-change notifications. `event` is also `session_reminder`, `session_updated`, `session_cancelled`, `group_meeting_scheduled`, `group_meeting_updated` or `group_meeting_cancelled`, and their `metadata` carries `session_kind` (`partner` / `group`), `session_id`, `topic`, `starts_at`, `ends_at`, `duration_minutes`, `lead_minutes`, `partner_id` + `partner_name` or `group_id` + `group_label` + `participant_count`, `meeting_path` and `details_path`. The UI switches on `metadata.event ?? type`, so a new event never needs a new enum value.
 
 ---
 
@@ -531,6 +537,40 @@ No body → `{ group_id, left: true, message }`. Calls `leave_study_group()`. Er
 Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, expires_at }`. Signs a LiveKit token (2 h) for room `pm-group-<id>` only — one room per group, so every member meets in the same call — with `identity` = user id and `name` from the student's matching goal. No `roomCreate`, `roomList` or `roomAdmin` grants. `announce` posts a `call` message so the other members can join from the chat. Errors: `429 RATE_LIMITED` (10/min), `503 CALL_UNAVAILABLE` (LiveKit env not set).
 
 **Leaving or being removed revokes everything at once**: the membership row is the only thing these routes and RLS consult, so the next read, send, read-marker, roster poll or call request is refused, and Realtime stops delivering the group's messages.
+
+---
+
+## Session reminders (Sprint 5 · US-29)
+
+Reminders are written only by `public.dispatch_session_reminders()` (security definer, revoked from `anon` and `authenticated`, granted to `service_role`). Everything else here only schedules, moves or cancels the sessions the dispatcher reads, or sets the caller's own preferences.
+
+### `GET|PATCH /api/v1/me/preferences`
+
+| Route                          | Request                                                                              | Success                             | Errors                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /api/v1/me/preferences`   | —                                                                                    | `200 { preferences, lead_choices }` | `401` signed out · `503` database error                                                 |
+| `PATCH /api/v1/me/preferences` | `{ session_reminders?: boolean, reminder_lead_minutes?: 10\|15\|30\|60\|120\|1440 }` | `200 { preferences }`               | `401` · `422 INVALID_JSON` · `422 INVALID_INPUT` (bad value, or an empty patch) · `503` |
+
+`preferences` is `{ session_reminders, reminder_lead_minutes }`. A student with no row gets the defaults — reminders **on**, 60 minutes ahead — so there is nothing to back-fill; the first `PATCH` writes the row. A one-field patch is merged onto the current values. Turning reminders off suppresses only the optional `session_reminder` notifications: "session moved" and "session cancelled" always go out.
+
+### `GET|POST /api/v1/groups/[id]/meetings`
+
+| Route                                             | Request                                                        | Success                      | Errors                                                                                                                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/groups/[id]/meetings`                | —                                                              | `200 { upcoming, past, me }` | `401` · `404 GROUP_NOT_FOUND` · `403 NOT_GROUP_MEMBER` · `503`                                                                                           |
+| `POST /api/v1/groups/[id]/meetings`               | `{ scheduled_start: ISO, scheduled_end: ISO, topic?: string }` | `201 { meeting, message }`   | `401` · `404` · `403` · `422 INVALID_JSON` / `INVALID_INPUT` (end before start, start in the past, under 15 min, over 8 h, topic over 120 chars) · `503` |
+| `PATCH /api/v1/groups/[id]/meetings/[meetingId]`  | `{ scheduled_start: ISO, scheduled_end: ISO }`                 | `200 { …, message }`         | as above, plus `404 MEETING_NOT_FOUND` · `403 NOT_MEETING_HOST` · `409 MEETING_CANCELLED` / `MEETING_ENDED`                                              |
+| `DELETE /api/v1/groups/[id]/meetings/[meetingId]` | —                                                              | `200 { cancelled: true, … }` | as above                                                                                                                                                 |
+
+A meeting is `{ id, group_id, topic, scheduled_start, scheduled_end, duration_minutes, created_by, host_name, cancelled_at, is_past, can_manage, meeting_path }`. `upcoming` is soonest-first and excludes cancelled and finished meetings; `past` holds the last 10 of those. `can_manage` is true for the student who scheduled it and for the group's owner.
+
+Writes go **only** through `schedule_group_meeting()`, `reschedule_group_meeting()` and `cancel_group_meeting()` — members have `SELECT` on `study_group_meetings` and nothing else — so a group study session can never appear, move or vanish without its `system` chat line and its member notifications. Membership is still checked in the handler first, so the UI gets a clear code instead of a raised Postgres message.
+
+### `GET|POST /api/v1/cron/session-reminders`
+
+The scheduler's route, not a user route. It requires `Authorization: Bearer $CRON_SECRET` (the header Vercel Cron sends), compared in constant time over SHA-256 digests. Without `CRON_SECRET` configured it refuses to run (`503 CRON_NOT_CONFIGURED`) rather than dispatching unauthenticated; a wrong or missing token is `401 UNAUTHORIZED` and never reaches for the service-role client. On success: `200 { reminders, partner, group, now }`; on a database failure, `503 DISPATCH_FAILED`.
+
+`vercel.json` runs it every 5 minutes. The dispatcher claims each reminder in `session_reminders` before writing the notification, so running late, twice, or from a second scheduler cannot double-remind.
 
 ---
 

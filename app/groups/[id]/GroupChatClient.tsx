@@ -26,6 +26,7 @@ import {
   type GroupMessage,
   type GroupThreadInfo,
 } from "@/lib/groups/shared";
+import type { GroupMeeting } from "@/lib/reminders/shared";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -91,6 +92,26 @@ function dayLabel(iso: string) {
 
 function messageTime(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** US-29 — "Wed, Dec 10, 7:00 PM", in the reader's own time zone. */
+function meetingWhen(iso: string) {
+  return new Date(iso).toLocaleString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** An ISO instant as the local `YYYY-MM-DDTHH:mm` a datetime-local wants. */
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
+    d.getMinutes()
+  )}`;
 }
 
 function Avatar({ name, size = 36 }: { name: string | null; size?: number }) {
@@ -491,6 +512,9 @@ export default function GroupChatClient({
         </button>
       </header>
 
+      {/* US-29 — scheduled group study sessions, and their reminders. */}
+      <GroupMeetingsPanel groupId={groupId} onAccessError={handleApiError} />
+
       {/* Members panel */}
       {rosterOpen && (
         <section
@@ -756,6 +780,346 @@ export default function GroupChatClient({
         </form>
       </footer>
     </div>
+  );
+}
+
+/**
+ * US-29 — the group's scheduled study sessions.
+ *
+ *   AC 1  Scheduling one here is what gives every member something to be
+ *         reminded about; the reminder goes to each member separately.
+ *   AC 2  Each row carries the date, start time, duration, the group's topic
+ *         and a link into the group's video meeting.
+ *   AC 3  Moving or cancelling one notifies the group and, for a cancellation,
+ *         stops its reminders from going out.
+ */
+function GroupMeetingsPanel({
+  groupId,
+  onAccessError,
+}: {
+  groupId: string;
+  onAccessError: (error: ApiError) => boolean;
+}) {
+  const [upcoming, setUpcoming] = useState<GroupMeeting[]>([]);
+  const [past, setPast] = useState<GroupMeeting[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** "new" while scheduling, a meeting id while moving that one. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ topic: "", start: "", end: "" });
+
+  const apply = useCallback((data: { upcoming?: GroupMeeting[]; past?: GroupMeeting[] }) => {
+    setUpcoming(data.upcoming ?? []);
+    setPast(data.past ?? []);
+    setError(null);
+    setLoaded(true);
+  }, []);
+
+  const failed = useCallback(
+    (e: unknown) => {
+      setLoaded(true);
+      if (!onAccessError(e as ApiError)) {
+        setError(e instanceof Error ? e.message : "Could not load study sessions.");
+      }
+    },
+    [onAccessError]
+  );
+
+  const load = useCallback(
+    () =>
+      api<{ upcoming: GroupMeeting[]; past: GroupMeeting[] }>(
+        `/api/v1/groups/${groupId}/meetings`
+      ).then(apply, failed),
+    [groupId, apply, failed]
+  );
+
+  useEffect(() => {
+    let active = true;
+    api<{ upcoming: GroupMeeting[]; past: GroupMeeting[] }>(`/api/v1/groups/${groupId}/meetings`)
+      .then(
+        (data) => active && apply(data),
+        (e) => active && failed(e)
+      )
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [groupId, apply, failed]);
+
+  function startNew() {
+    const start = new Date();
+    start.setMinutes(0, 0, 0);
+    start.setHours(start.getHours() + 1);
+    const end = new Date(start.getTime() + 60 * 60_000);
+    setForm({
+      topic: "",
+      start: toLocalInput(start.toISOString()),
+      end: toLocalInput(end.toISOString()),
+    });
+    setEditing("new");
+    setOpen(true);
+    setNotice(null);
+    setError(null);
+  }
+
+  function startEdit(meeting: GroupMeeting) {
+    setForm({
+      topic: meeting.topic ?? "",
+      start: toLocalInput(meeting.scheduled_start),
+      end: toLocalInput(meeting.scheduled_end),
+    });
+    setEditing(meeting.id);
+    setNotice(null);
+    setError(null);
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    const start = new Date(form.start);
+    const end = new Date(form.end);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      setError("Choose when the session starts and ends.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const body = JSON.stringify({
+        scheduled_start: start.toISOString(),
+        scheduled_end: end.toISOString(),
+        ...(editing === "new" ? { topic: form.topic.trim() || null } : {}),
+      });
+      const result = await api<{ message?: string }>(
+        editing === "new"
+          ? `/api/v1/groups/${groupId}/meetings`
+          : `/api/v1/groups/${groupId}/meetings/${editing}`,
+        {
+          method: editing === "new" ? "POST" : "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body,
+        }
+      );
+      setEditing(null);
+      setNotice(result.message ?? "Saved.");
+      await load();
+    } catch (e) {
+      if (!onAccessError(e as ApiError)) {
+        setError(e instanceof Error ? e.message : "Could not save the study session.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelMeeting(meeting: GroupMeeting) {
+    if (!window.confirm("Cancel this study session? Its reminders will not be sent.")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/v1/groups/${groupId}/meetings/${meeting.id}`,
+        { method: "DELETE" }
+      );
+      setNotice(result.message ?? "Study session cancelled.");
+      await load();
+    } catch (e) {
+      if (!onAccessError(e as ApiError)) {
+        setError(e instanceof Error ? e.message : "Could not cancel the study session.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const next = upcoming[0];
+  const inputStyle = {
+    backgroundColor: "var(--bg-page)",
+    borderColor: "var(--border-card)",
+    color: "var(--text-heading)",
+  };
+
+  return (
+    <section
+      className="border-b px-3 py-3 sm:px-6"
+      style={{ borderColor: "var(--border-card)", backgroundColor: "var(--bg-card)" }}
+      aria-label="Scheduled study sessions"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span aria-hidden="true">🗓️</span>
+        <p className="min-w-0 flex-1 truncate text-sm" style={{ color: "var(--text-sub)" }}>
+          {!loaded ? (
+            "Loading study sessions…"
+          ) : next ? (
+            <>
+              <span className="font-semibold" style={{ color: "var(--text-heading)" }}>
+                Next session {meetingWhen(next.scheduled_start)}
+              </span>
+              <span style={{ color: "var(--text-muted)" }}>
+                {" · "}
+                {next.duration_minutes} min
+                {next.topic ? ` · ${next.topic}` : ""}
+              </span>
+            </>
+          ) : (
+            <span style={{ color: "var(--text-muted)" }}>
+              No study session scheduled — schedule one and everyone gets a reminder.
+            </span>
+          )}
+        </p>
+        <button
+          type="button"
+          onClick={startNew}
+          className="rounded-xl px-3 py-1.5 text-xs font-semibold transition hover:opacity-90"
+          style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+        >
+          Schedule
+        </button>
+        {(upcoming.length > 0 || past.length > 0) && (
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:opacity-80"
+            style={{ borderColor: "var(--border-card)", color: "var(--text-muted)" }}
+          >
+            {open ? "Hide" : `All sessions (${upcoming.length})`}
+          </button>
+        )}
+      </div>
+
+      {notice && (
+        <p role="status" className="mt-2 text-xs" style={{ color: "var(--brand-strong)" }}>
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-xs" style={{ color: "#dc2626" }}>
+          {error}
+        </p>
+      )}
+
+      {editing && (
+        <form onSubmit={submit} className="mt-3 flex flex-wrap items-end gap-3">
+          {editing === "new" && (
+            <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
+              Topic (optional)
+              <input
+                type="text"
+                maxLength={120}
+                value={form.topic}
+                onChange={(e) => setForm({ ...form, topic: e.target.value })}
+                placeholder="Midterm review"
+                className="rounded-lg border px-2.5 py-1.5 text-sm"
+                style={inputStyle}
+              />
+            </label>
+          )}
+          <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
+            Starts
+            <input
+              type="datetime-local"
+              required
+              value={form.start}
+              onChange={(e) => setForm({ ...form, start: e.target.value })}
+              className="rounded-lg border px-2.5 py-1.5 text-sm"
+              style={inputStyle}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
+            Ends
+            <input
+              type="datetime-local"
+              required
+              value={form.end}
+              onChange={(e) => setForm({ ...form, end: e.target.value })}
+              className="rounded-lg border px-2.5 py-1.5 text-sm"
+              style={inputStyle}
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-50"
+            style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+          >
+            {busy ? "Saving…" : editing === "new" ? "Schedule session" : "Move session"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing(null)}
+            className="rounded-xl border px-3 py-2 text-xs font-semibold"
+            style={{ borderColor: "var(--border-card)", color: "var(--text-muted)" }}
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+
+      {open && (
+        <div className="mt-3 space-y-2">
+          {upcoming.map((meeting) => (
+            <div
+              key={meeting.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-3 py-2 text-sm"
+              style={{ backgroundColor: "var(--bg-row)" }}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium" style={{ color: "var(--text-heading)" }}>
+                  {meetingWhen(meeting.scheduled_start)} · {meeting.duration_minutes} min
+                  {meeting.topic ? ` · ${meeting.topic}` : ""}
+                </p>
+                <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                  Scheduled by {meeting.host_name || "a member"} · everyone in the group is reminded
+                </p>
+              </div>
+              <Link
+                href={meeting.meeting_path}
+                className="text-xs font-semibold underline"
+                style={{ color: "var(--brand)" }}
+              >
+                Join the meeting
+              </Link>
+              {meeting.can_manage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => startEdit(meeting)}
+                    className="rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                    style={{ borderColor: "var(--border-card)", color: "var(--text-muted)" }}
+                  >
+                    Move
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void cancelMeeting(meeting)}
+                    disabled={busy}
+                    className="rounded-lg border px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+                    style={{ borderColor: "var(--border-card)", color: "var(--text-muted)" }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+          {past.length > 0 && (
+            <ul className="space-y-1 pt-1">
+              {past.map((meeting) => (
+                <li key={meeting.id} className="text-xs" style={{ color: "var(--text-footer)" }}>
+                  {meetingWhen(meeting.scheduled_start)} ·{" "}
+                  {meeting.cancelled_at ? "cancelled" : "finished"}
+                  {meeting.topic ? ` · ${meeting.topic}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

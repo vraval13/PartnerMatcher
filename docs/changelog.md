@@ -5,6 +5,29 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [0.15.0] — 2026-12-06 (Sprint 5 · US-29 Session Reminders)
+
+### Added
+
+- **US-29 — Session reminders.** Every participant of an upcoming session is reminded at their own lead time, and moves and cancellations are announced immediately (AC1–AC4).
+  - Migration `20261207000000_us29_session_reminders.sql` adds `notification_preferences` (own-row RLS; a missing row means "reminders on, 60 minutes before", so nothing needs back-filling), `study_group_meetings` (members read, RPCs write), `session_reminders` (the dispatcher's log) and `study_sessions.cancelled_at` / `cancelled_by` / `rescheduled_at`, plus the private `reminder_private` schema of formatting helpers.
+  - `dispatch_session_reminders(now)` is the engine: it **claims** a `session_reminders` row before writing the notification, so running the job twice, late, or from two schedulers cannot double-remind. Keying the log on `(user, kind, session, starts_at)` is what makes AC3 work without deletes — a moved session earns a fresh reminder, a cancelled one is skipped, and the old row stays as history. It is `SECURITY DEFINER`, revoked from `anon` / `authenticated` and granted to `service_role` only, because it writes notifications for other students.
+  - A reminder names the date, start time, duration and the partner or group (AC2), rendered in the **reader's own** `profiles.timezone`, and carries `meeting_path` so the notification links straight into the video room.
+  - `reschedule_study_session()` and `cancel_study_session()` let either participant move or call off a partner session (AC3); `schedule_group_meeting()`, `reschedule_group_meeting()` and `cancel_group_meeting()` do the same for a study group, restricted to the host or the group's owner, and each writes a `system` line in the group chat as well as a notification per member. Errors: `SESSION_NOT_FOUND`, `SESSION_CANCELLED`, `SESSION_ENDED`, `SCHEDULE_IN_PAST`, `INVALID_SCHEDULE`, `MEETING_NOT_FOUND`, `NOT_MEETING_HOST`, `MEETING_CANCELLED`, `MEETING_ENDED`, `TOPIC_TOO_LONG`, `NOT_GROUP_MEMBER`.
+  - API: `GET|PATCH /api/v1/me/preferences`, `GET|POST /api/v1/groups/[id]/meetings`, `PATCH|DELETE /api/v1/groups/[id]/meetings/[meetingId]`, `PATCH|DELETE /api/v1/sessions/[id]`, and `GET|POST /api/v1/cron/session-reminders` (Bearer `CRON_SECRET`, compared in constant time; without the secret configured the route refuses to run instead of dispatching unauthenticated).
+  - `vercel.json` runs the dispatcher every 5 minutes.
+  - UI: a **Session reminders** panel on `/notifications` (on/off plus 10 min · 15 min · 30 min · 1 hour · 2 hours · 1 day, with optimistic save and rollback), **Move** / **Cancel** on each upcoming session on `/sessions`, and a group-session panel on `/groups/[id]` that schedules, moves and cancels from inside the chat.
+  - `study_session_private.record_outcome()` (US-18) is re-created with one extra guard: a cancelled session raises `PT409 SESSION_CANCELLED`.
+  - New env var (server only): `CRON_SECRET`.
+  - New tests: `tests/session-reminders.test.ts` (24 handler tests across preferences, partner reschedule/cancel, group meetings, the cron route and the session list) and `tests/session-reminders-database.test.ts` (3 real-Postgres tests: the dispatcher fires once at the lead time with the session's details, rescheduling re-arms the reminder while cancelling suppresses it, and a group session reminds every current member). The suite is now **368 tests in 32 files**.
+
+### Changed
+
+- `GET /api/v1/me/sessions` now also returns `duration_minutes`, `cancelled_at`, `rescheduled_at`, `can_reschedule`, `can_cancel`, `meeting_path` and `reminder_sent_at`. `reminder_sent_at` is the caller's own reminder for the session's **current** start time, so a session that has been moved reads as not reminded yet.
+- Turning reminders off silences the `session_reminder` type only. "Session moved" and "session cancelled" still arrive, because missing those would mean showing up to a session that is no longer there.
+
+---
+
 ## [0.14.0] — 2026-12-06 (Sprint 5 · US-28 Group Chat & Group Video)
 
 ### Added

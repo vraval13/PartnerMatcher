@@ -293,10 +293,21 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 - **Membership changes.** Joining, leaving and removal each write a grey `system` line in the thread, so the roster and the history stay in step. **Leave group** is open to anyone; **Remove** is shown to the group's creator only, and never for themselves
 - **Revocation is one step.** Leaving or being removed deletes the membership row, which revokes reading, sending, realtime delivery and video tokens at once. The removed student's open tab notices within 30 seconds (roster poll) or on their next action
 
+### ✅ Session Reminders (`/sessions`, `/groups/[id]`, `/notifications`) — US-29
+
+- **Automatic reminders.** A scheduler runs `dispatch_session_reminders()` every 5 minutes. Each participant of an upcoming session gets their _own_ reminder notification, once their own lead time is reached — partner sessions (US-18) and group study sessions alike
+- **What a reminder says.** Date, start time, duration and who it is with: the partner's name for a one-to-one session, the group's goal label and member count for a group session. Reminders for an online session carry a **Join the meeting** link straight into the LiveKit room
+- **Group study sessions.** A member can **Schedule** a session for the group from the group chat page (topic, start, end; 15 minutes to 8 hours). The group chat gets a grey `system` line, every other member gets a notification, and the panel lists upcoming sessions with **Join the meeting**, **Move** and **Cancel** (the student who scheduled it, or the group's owner)
+- **Moved sessions.** Either participant can **Reschedule** a partner session on `/sessions`; the other one is notified of the new details, and a fresh reminder goes out for the new start time
+- **Cancelled sessions.** **Cancel** tells the other participant (or the whole group) and stops the reminder: the dispatcher skips cancelled sessions, so an outdated reminder can't be sent. A cancelled session can't be moved or reported on either
+- **Preferences.** `/notifications` has a **Session reminders** panel: an on/off switch and a lead time of 10 / 15 / 30 minutes, 1 / 2 hours or 1 day before. Off silences only the optional reminders — a session that is moved or cancelled always notifies you. Turning them back on resumes reminders for any eligible upcoming session
+- **Exactly once.** Every reminder is claimed in `session_reminders` before the notification is written, so running the dispatcher late, twice or from two schedulers cannot double-remind. `/sessions` shows "Reminder sent …" once it has gone out
+- API: `GET|PATCH /api/v1/me/preferences`, `PATCH|DELETE /api/v1/sessions/[id]`, `GET|POST /api/v1/groups/[id]/meetings`, `PATCH|DELETE /api/v1/groups/[id]/meetings/[meetingId]`, and the scheduler-only `GET|POST /api/v1/cron/session-reminders`
+
 ### 📋 Study Session Scheduling (remaining)
 
-- Online (meeting URL) or in-person (location text) on a session
-- Email reminder 1 hour before
+- Online (meeting URL) or in-person (location text) on a session — group sessions take a topic, and every session has a video room
+- Email reminders (reminders are delivered in-app today)
 
 ### 📋 Post-Session Feedback
 
@@ -313,7 +324,8 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 - `/notifications` (sidebar "Notifications"): grouped by Today / Yesterday / This week / Earlier; **All / Unread** filter; per-type labels (New request, Accepted, Declined, Cancelled) with a matching action button; refresh; **Mark all as read**
 - Empty states: "You're all caught up!" / "No unread notifications"
 - API: `GET /api/v1/notifications` (newest 50), `PATCH /api/v1/notifications/[id]` (mark read)
-- Not yet: session reminders, new-match notifications, a header bell with unread count
+- US-29 adds reminder, "Rescheduled" and "Cancelled" cards for study sessions, plus the **Session reminders** preference panel
+- Not yet: new-match notifications, a header bell with unread count
 
 ### ✅ Student Identity Verification — US-20
 
@@ -355,4 +367,4 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 
 ---
 
-_Last updated: 2026-12-06 (Sprint 5: US-09, US-10, US-26, US-27, US-14, US-18, US-19, US-20, US-21, US-28)._
+_Last updated: 2026-12-06 (Sprint 5: US-09, US-10, US-26, US-27, US-14, US-18, US-19, US-20, US-21, US-28, US-29)._

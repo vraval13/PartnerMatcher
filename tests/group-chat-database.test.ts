@@ -75,13 +75,28 @@ async function setup() {
 const as = (db: PGlite, user: string) =>
   db.exec(`reset role; set role authenticated; set request.jwt.claim.sub = '${user}';`);
 
-const send = (db: PGlite, group: string, body: string, fields: Record<string, unknown> = {}) => {
+/**
+ * PGlite's `now()` only has millisecond resolution, so several statements in a
+ * row can share one `created_at` — which would leave `order by created_at` to
+ * the random-uuid tie-break. Advancing the clock after every write keeps the
+ * thread in the order the test wrote it.
+ */
+const tick = (db: PGlite) => db.query("select pg_sleep(0.005)");
+
+const send = async (
+  db: PGlite,
+  group: string,
+  body: string,
+  fields: Record<string, unknown> = {}
+) => {
   const row = { group_id: group, body, ...fields };
   const cols = Object.keys(row);
-  return db.query(
+  const result = await db.query(
     `insert into public.group_messages(${cols.join(",")}) values (${cols.map((_, i) => `$${i + 1}`).join(",")})`,
     Object.values(row)
   );
+  await tick(db);
+  return result;
 };
 
 const bodies = async (db: PGlite, group: string) =>
@@ -107,11 +122,13 @@ test("US-28 group chat: membership-scoped RLS, immutability, unread counts and r
     const group = (
       await db.query<{ id: string }>("select public.create_study_group($1) as id", [goalA])
     ).rows[0].id;
+    await tick(db);
     assert.deepEqual(await bodies(db, group), ["Alice A. started this study group."]);
 
     // ── GDB2: joining announces the new member to the group.
     await as(db, bob);
     await db.query("select public.join_study_group($1)", [group]);
+    await tick(db);
     assert.deepEqual(await bodies(db, group), [
       "Alice A. started this study group.",
       "Bob B. joined the study group.",
@@ -206,6 +223,7 @@ test("US-28 group chat: membership-scoped RLS, immutability, unread counts and r
 
     // ── GDB5 (AC 4): leaving revokes everything and tells the group.
     await db.query("select public.leave_study_group($1)", [group]);
+    await tick(db);
     assert.equal(await amMember(db, group), false);
     assert.equal(await visible(db), 0);
     assert.equal((await db.query("select * from public.list_study_group_chats()")).rows.length, 0);
@@ -231,6 +249,7 @@ test("US-28 group chat: membership-scoped RLS, immutability, unread counts and r
     // ── GDB5 (AC 4): removal is owner-only, never yourself, members only.
     await as(db, bob);
     await db.query("select public.join_study_group($1)", [group]);
+    await tick(db);
     await assert.rejects(
       db.query("select public.remove_study_group_member($1, $2)", [group, alice]),
       /NOT_GROUP_OWNER/
@@ -249,6 +268,7 @@ test("US-28 group chat: membership-scoped RLS, immutability, unread counts and r
       /GROUP_NOT_FOUND/
     );
     await db.query("select public.remove_study_group_member($1, $2)", [group, bob]);
+    await tick(db);
     assert.deepEqual((await bodies(db, group)).slice(-1), [
       "Bob B. was removed from the study group.",
     ]);

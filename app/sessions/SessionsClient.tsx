@@ -33,6 +33,19 @@ function formatTime(start: string, end: string) {
   }).formatRange(new Date(start), new Date(end));
 }
 
+function formatStamp(value: string) {
+  return new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" }).format(
+    new Date(value)
+  );
+}
+
+/** An ISO instant as the value a <input type="datetime-local"> expects. */
+function toLocalInput(iso: string) {
+  const date = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function SessionCard({
   session,
   onSaved,
@@ -43,7 +56,66 @@ function SessionCard({
   const [answer, setAnswer] = useState<"yes" | "no" | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [moving, setMoving] = useState(false);
+  const [start, setStart] = useState(() => toLocalInput(session.proposed_start));
+  const [end, setEnd] = useState(() => toLocalInput(session.proposed_end));
+  const cancelled = session.cancelled_at !== null;
   const hasEnded = session.can_report || session.my_outcome !== null;
+
+  /** US-29 AC 3 — move the session; the partner is notified by the database. */
+  async function move(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const proposed_start = new Date(start).toISOString();
+      const proposed_end = new Date(end).toISOString();
+      await readJson(`/api/v1/sessions/${session.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proposed_start, proposed_end }),
+      });
+      setMoving(false);
+      onSaved({
+        ...session,
+        proposed_start,
+        proposed_end,
+        duration_minutes: Math.round(
+          (Date.parse(proposed_end) - Date.parse(proposed_start)) / 60_000
+        ),
+        rescheduled_at: new Date().toISOString(),
+        // The new start time earns a fresh reminder.
+        reminder_sent_at: null,
+      });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to move this session.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** US-29 AC 3 — cancelling also stops the session's reminders. */
+  async function cancel() {
+    if (busy || !window.confirm("Cancel this session? Your partner will be notified.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await readJson(`/api/v1/sessions/${session.id}`, { method: "DELETE" });
+      onSaved({
+        ...session,
+        cancelled_at: new Date().toISOString(),
+        can_report: false,
+        can_cancel: false,
+        can_reschedule: false,
+        meeting_path: null,
+      });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to cancel this session.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,13 +144,17 @@ function SessionCard({
     }
   }
 
-  const label =
-    session.outcome_status === "unreported" && !hasEnded
+  const label = cancelled
+    ? "Cancelled"
+    : session.outcome_status === "unreported" && !hasEnded
       ? "Scheduled"
       : outcomeLabels[session.outcome_status];
 
   return (
-    <article className="rounded-2xl border p-5 sm:p-6" style={panelStyle}>
+    <article
+      className="rounded-2xl border p-5 sm:p-6"
+      style={{ ...panelStyle, opacity: cancelled ? 0.7 : 1 }}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 className="text-lg font-semibold">{session.topic || "Study session"}</h2>
         <p
@@ -91,8 +167,103 @@ function SessionCard({
       </div>
       <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>
         With {session.partner_name || "your study partner"} ·{" "}
-        {formatTime(session.proposed_start, session.proposed_end)}
+        {formatTime(session.proposed_start, session.proposed_end)} · {session.duration_minutes} min
       </p>
+      {/* US-29 AC 1/AC 2 — the reminder and the way into the meeting. */}
+      {!cancelled && !hasEnded && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          {session.meeting_path && (
+            <Link
+              href={session.meeting_path}
+              className="font-semibold underline"
+              style={{ color: "var(--brand)" }}
+            >
+              Join the meeting
+            </Link>
+          )}
+          <span style={{ color: "var(--text-muted)" }}>
+            {session.reminder_sent_at
+              ? `Reminder sent ${formatStamp(session.reminder_sent_at)}.`
+              : "You'll be reminded before this session starts."}
+          </span>
+          <Link
+            href="/notifications#reminders"
+            className="underline"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Reminder settings
+          </Link>
+        </div>
+      )}
+      {cancelled && (
+        <p className="mt-3 text-sm" style={{ color: "var(--text-muted)" }}>
+          Cancelled {formatStamp(session.cancelled_at!)} · no reminders will be sent.
+        </p>
+      )}
+      {session.rescheduled_at && !cancelled && (
+        <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
+          Rescheduled {formatStamp(session.rescheduled_at)}.
+        </p>
+      )}
+      {/* US-29 AC 3 — move or cancel while the session is still ahead. */}
+      {(session.can_reschedule || session.can_cancel) && (
+        <div className="mt-4 flex flex-wrap gap-3">
+          {session.can_reschedule && (
+            <button
+              type="button"
+              className={buttonClass}
+              style={panelStyle}
+              onClick={() => setMoving((open) => !open)}
+              disabled={busy}
+              aria-expanded={moving}
+            >
+              {moving ? "Keep this time" : "Reschedule"}
+            </button>
+          )}
+          {session.can_cancel && (
+            <button
+              type="button"
+              className={buttonClass}
+              style={panelStyle}
+              onClick={cancel}
+              disabled={busy}
+            >
+              Cancel session
+            </button>
+          )}
+        </div>
+      )}
+      {moving && session.can_reschedule && (
+        <form className="mt-4 space-y-3" onSubmit={move}>
+          <fieldset disabled={busy} className="flex flex-wrap gap-4">
+            <label className="text-sm">
+              <span className="block font-medium">New start</span>
+              <input
+                type="datetime-local"
+                className="mt-1 rounded-xl border px-3 py-2"
+                style={panelStyle}
+                value={start}
+                onChange={(event) => setStart(event.target.value)}
+                required
+              />
+            </label>
+            <label className="text-sm">
+              <span className="block font-medium">New end</span>
+              <input
+                type="datetime-local"
+                className="mt-1 rounded-xl border px-3 py-2"
+                style={panelStyle}
+                value={end}
+                onChange={(event) => setEnd(event.target.value)}
+                required
+              />
+            </label>
+          </fieldset>
+          <button className={buttonClass} style={confirmStyle} type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save new time"}
+          </button>
+        </form>
+      )}
       {session.my_outcome && (
         <p className="mt-4 text-sm">
           Your report:{" "}
@@ -138,7 +309,7 @@ function SessionCard({
           </button>
         </form>
       )}
-      {!hasEnded && (
+      {!hasEnded && !cancelled && (
         <p className="mt-4 text-sm" style={{ color: "var(--text-muted)" }}>
           You can report the outcome after the scheduled end time.
         </p>

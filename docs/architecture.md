@@ -60,6 +60,8 @@ PartnerMatcher is a **Next.js + Supabase** web application. There is no separate
 
 All three external services are optional at runtime: without `GEMINI_API_KEY` the AI features fall back to deterministic templates (or show a notice), without LiveKit keys calls return `503 CALL_UNAVAILABLE`, and without SMTP the verification link is logged in development (`503 EMAIL_NOT_CONFIGURED` in production).
 
+There is one **scheduler-driven** path (US-29): Vercel Cron calls `/api/v1/cron/session-reminders` every 5 minutes with `Authorization: Bearer $CRON_SECRET`, and the route runs `dispatch_session_reminders()` with the service-role key. Nothing else in the app is timer-driven — every other write is a student's own request.
+
 ---
 
 ## 3. App Router structure
@@ -117,9 +119,12 @@ frontend/
     ├── meet/[id]/                 LiveKit video meeting per connection      ✅ Sprint 5 · US-26
     ├── assistant/                 Study Buddy agent                         ✅ Sprint 5 · US-27
     ├── sessions/                  Study sessions + outcome reporting        ✅ Sprint 5 · US-18
+    │                              + move / cancel an upcoming session       ✅ Sprint 5 · US-29
     ├── notifications/             Activity notifications                    ✅ Sprint 5 · US-19
+    │                              + #reminders preferences panel            ✅ Sprint 5 · US-29
     ├── groups/page.tsx            Small group study sessions                ✅ Sprint 5 · US-21
     ├── groups/[id]/               Group chat (Realtime, members only)       ✅ Sprint 5 · US-28
+    │                              + scheduled group sessions panel          ✅ Sprint 5 · US-29
     ├── groups/[id]/meet/          LiveKit meeting, one room per group       ✅ Sprint 5 · US-28
     ├── verify-student/            Confirm institutional email link          ✅ Sprint 5 · US-20
     │
@@ -131,7 +136,9 @@ frontend/
     │   ├── me/sessions, sessions/[id], sessions/[id]/outcomes            Sprint 5 · US-18
     │   ├── notifications, notifications/[id]                             Sprint 5 · US-19
     │   ├── verification, verification/confirm                            Sprint 5 · US-20
-    │   └── groups, groups/[id]/{messages,read,members,leave,call}        Sprint 5 · US-28
+    │   ├── groups, groups/[id]/{messages,read,members,leave,call}        Sprint 5 · US-28
+    │   ├── me/preferences, groups/[id]/meetings/[meetingId]              Sprint 5 · US-29
+    │   └── cron/session-reminders  (Bearer CRON_SECRET, scheduler only)  Sprint 5 · US-29
     │
     └── components/
         ├── Navbar.tsx             Floating pill navbar (landing page only)
@@ -144,7 +151,9 @@ lib/                               (Sprint 5 additions)
 ├── ai/                            gemini.ts (shared helper), draft-request, goal-parser, session-notes
 ├── agent/                         Study Buddy loop (≤6 steps, ≤4 calls/step) + tool registry
 ├── chat/                          chat HTTP handlers, LiveKit token signing, shared limits
-├── sessions/                      US-18 session + outcome handlers
+├── sessions/                      US-18 session + outcome handlers, US-29 move/cancel
+├── groups/                        US-28 group chat handlers, US-29 meetings.ts
+├── reminders/                     US-29 shared.ts (lead times), preferences.ts, dispatch.ts
 └── verification/                  US-20 domain rules, token hashing, mailer, HTTP handlers
 ```
 
@@ -271,27 +280,30 @@ Five tokens replace every hardcoded indigo reference in the authenticated app sh
 
 ## 8. Security
 
-| Concern                   | Mitigation                                                                                                                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cross-user data access    | Row Level Security on all tables; `auth.uid()` in every policy                                                                                                  |
-| Service-role key exposure | `admin.ts` used only in server-side route handler; blocked in production                                                                                        |
-| Open redirect             | `/auth/callback` validates `next` param is a same-origin path (`/path`, not `//evil.com`)                                                                       |
-| Raw error messages        | `signin/page.tsx` returns generic "Credentials are incorrect" — no Supabase error text                                                                          |
-| Duplicate email detection | `signUp()` `identities.length === 0` check surfaces user-friendly message                                                                                       |
-| Password policy           | 8-character minimum validated client-side and server-side before Supabase call                                                                                  |
-| SQL injection             | Parameterised queries via Supabase JS SDK                                                                                                                       |
-| XSS                       | React escapes by default; no `dangerouslySetInnerHTML`                                                                                                          |
-| Secrets                   | `SUPABASE_SERVICE_ROLE_KEY` never reaches the browser                                                                                                           |
-| Session                   | Cookie session via `@supabase/ssr`; `getUser()` verifies token server-side on every protected request                                                           |
-| Third-party secrets       | `GEMINI_API_KEY`, `LIVEKIT_*`, `SMTP_*`, `APP_URL` are server-only (never `NEXT_PUBLIC_`) — Sprint 5                                                            |
-| AI prompt injection       | Other students' text is passed as data; ids/names never sent; agent actions need student approval                                                               |
-| AI output trust           | Gemini output is normalized and re-validated by the same validators as manual input (US-26)                                                                     |
-| Chat access               | Only participants of an accepted connection can read/send (API + RLS); 30 messages/min (US-26)                                                                  |
-| Group chat access         | Only current members of a study group (API + RLS via `is_study_group_member`); leaving or removal revokes reads, writes, realtime and video in one step (US-28) |
-| Video access              | LiveKit tokens: one room, 2-hour TTL, no admin grants, accepted connections only (US-26) or current group members only (US-28)                                  |
-| Session outcomes / groups | Writes only via security-definer RPCs with auth checks and row locks; no direct table writes (US-18/21)                                                         |
-| Notifications             | Created by a database trigger, never from the browser; users read/mark only their own (US-19)                                                                   |
-| Verification tokens       | Only a SHA-256 hash is stored; 1-hour single-use; confirm runs as service role on the server (US-20)                                                            |
+| Concern                   | Mitigation                                                                                                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cross-user data access    | Row Level Security on all tables; `auth.uid()` in every policy                                                                                                                                                                  |
+| Service-role key exposure | `admin.ts` used only in server-side route handler; blocked in production                                                                                                                                                        |
+| Open redirect             | `/auth/callback` validates `next` param is a same-origin path (`/path`, not `//evil.com`)                                                                                                                                       |
+| Raw error messages        | `signin/page.tsx` returns generic "Credentials are incorrect" — no Supabase error text                                                                                                                                          |
+| Duplicate email detection | `signUp()` `identities.length === 0` check surfaces user-friendly message                                                                                                                                                       |
+| Password policy           | 8-character minimum validated client-side and server-side before Supabase call                                                                                                                                                  |
+| SQL injection             | Parameterised queries via Supabase JS SDK                                                                                                                                                                                       |
+| XSS                       | React escapes by default; no `dangerouslySetInnerHTML`                                                                                                                                                                          |
+| Secrets                   | `SUPABASE_SERVICE_ROLE_KEY` never reaches the browser                                                                                                                                                                           |
+| Session                   | Cookie session via `@supabase/ssr`; `getUser()` verifies token server-side on every protected request                                                                                                                           |
+| Third-party secrets       | `GEMINI_API_KEY`, `LIVEKIT_*`, `SMTP_*`, `APP_URL` are server-only (never `NEXT_PUBLIC_`) — Sprint 5                                                                                                                            |
+| AI prompt injection       | Other students' text is passed as data; ids/names never sent; agent actions need student approval                                                                                                                               |
+| AI output trust           | Gemini output is normalized and re-validated by the same validators as manual input (US-26)                                                                                                                                     |
+| Chat access               | Only participants of an accepted connection can read/send (API + RLS); 30 messages/min (US-26)                                                                                                                                  |
+| Group chat access         | Only current members of a study group (API + RLS via `is_study_group_member`); leaving or removal revokes reads, writes, realtime and video in one step (US-28)                                                                 |
+| Video access              | LiveKit tokens: one room, 2-hour TTL, no admin grants, accepted connections only (US-26) or current group members only (US-28)                                                                                                  |
+| Session outcomes / groups | Writes only via security-definer RPCs with auth checks and row locks; no direct table writes (US-18/21)                                                                                                                         |
+| Notifications             | Created by a database trigger, never from the browser; users read/mark only their own (US-19)                                                                                                                                   |
+| Reminder dispatch         | `dispatch_session_reminders()` writes notifications for other students, so it is revoked from `anon`/`authenticated` and granted to `service_role` only (US-29)                                                                 |
+| Cron route                | `Authorization: Bearer $CRON_SECRET` compared in constant time over SHA-256 digests; with no secret configured the route refuses to run rather than dispatching unauthenticated, and never builds a service-role client (US-29) |
+| Schedule changes          | Moving or cancelling a session goes through security-definer RPCs that lock the row and check participation or host/owner rights; `study_group_meetings` grants no client writes at all (US-29)                                 |
+| Verification tokens       | Only a SHA-256 hash is stored; 1-hour single-use; confirm runs as service role on the server (US-20)                                                                                                                            |
 
 ---
 
@@ -306,4 +318,4 @@ Details and environment variables: `deployment.md`.
 
 ---
 
-_Last updated: 2026-12-01 (Sprint 5 — Gemini, LiveKit, Realtime chat, SMTP verification, sessions, notifications, groups)._
+_Last updated: 2026-12-06 (Sprint 5 — Gemini, LiveKit, Realtime chat, SMTP verification, sessions, notifications, groups, session reminders)._
