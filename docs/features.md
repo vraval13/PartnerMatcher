@@ -240,6 +240,14 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 - Starting a call posts a **Join** card into the chat for the partner
 - Entry points: **Video call** in the chat header and on accepted requests
 
+### ✅ Improved Session Experience (US-32)
+
+- `/sessions` shows the topic, scheduled time, both participants, and a live Scheduled / In progress / ended outcome status
+- Session cards connect the schedule directly to the meeting room, partner chat, and post-session AI notes
+- Meeting headers show the session schedule plus a real-time participant count and names as people join or leave
+- LiveKit controls manage microphone, camera, screen sharing, device selection, and leaving without ending the room for others
+- Connection and media failures show actionable messages; connection failures support retry and media failures keep chat available
+
 ### ✅ AI Session Notes (`/messages` → ✨ Notes)
 
 - Gemini turns the recent chat, plus the student's notes about the call, into a title, summary, topics, action items and a next-session plan

@@ -8,6 +8,7 @@ import {
   LiveKitRoom,
   PreJoin,
   VideoConference,
+  useParticipants,
   type LocalUserChoices,
 } from "@livekit/components-react";
 import { DisconnectReason } from "livekit-client";
@@ -19,24 +20,90 @@ type Phase =
   | { kind: "in-call"; join: CallJoinInfo; choices: LocalUserChoices }
   | { kind: "error"; message: string };
 
+function formatSchedule(start: string | null, end: string | null) {
+  if (!start || !end) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).formatRange(new Date(start), new Date(end));
+}
+
+function SessionHeader({
+  partnerName,
+  sessionTopic,
+  schedule,
+  chatHref,
+}: {
+  partnerName: string;
+  sessionTopic: string | null;
+  schedule: string | null;
+  chatHref: string;
+}) {
+  const participants = useParticipants();
+  const participantNames = participants
+    .map((participant) => participant.name || participant.identity)
+    .filter(Boolean);
+
+  return (
+    <header className="border-b border-white/10 bg-black/20 px-5 py-3 text-sm text-slate-200">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate font-semibold text-white">Study session with {partnerName}</p>
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-300">
+              In progress
+            </span>
+          </div>
+          {sessionTopic && <p className="truncate text-xs text-slate-400">{sessionTopic}</p>}
+          {schedule && <p className="mt-0.5 text-xs text-slate-500">Scheduled {schedule}</p>}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <Link
+            href={`${chatHref}&notes=1`}
+            className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+          >
+            Session notes
+          </Link>
+          <Link
+            href={chatHref}
+            className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+          >
+            Open chat
+          </Link>
+        </div>
+      </div>
+      <p className="mt-2 text-xs text-slate-400" aria-live="polite">
+        {participants.length} {participants.length === 1 ? "participant" : "participants"} live
+        {participantNames.length > 0 ? ` · ${participantNames.join(", ")}` : ""}
+      </p>
+    </header>
+  );
+}
+
 export default function MeetRoom({
   connectionId,
   announce,
   myName,
   partnerName,
   sessionTopic,
+  scheduledStart,
+  scheduledEnd,
 }: {
   connectionId: string;
   announce: boolean;
   myName: string;
   partnerName: string;
   sessionTopic: string | null;
+  scheduledStart: string | null;
+  scheduledEnd: string | null;
 }) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>({ kind: "prejoin" });
   // Announce the call in chat only once, even if the user rejoins.
   const [announced, setAnnounced] = useState(!announce);
+  const [mediaWarning, setMediaWarning] = useState("");
   const backHref = `/messages?c=${connectionId}`;
+  const schedule = formatSchedule(scheduledStart, scheduledEnd);
 
   const join = async (choices: LocalUserChoices) => {
     setPhase({ kind: "joining" });
@@ -71,20 +138,8 @@ export default function MeetRoom({
         className="flex h-screen flex-col"
         style={{ background: "#111" }}
       >
-        <header className="flex items-center justify-between gap-4 px-5 py-3 text-sm text-slate-200">
-          <div className="min-w-0">
-            <p className="truncate font-semibold text-white">Study session with {partnerName}</p>
-            {sessionTopic && <p className="truncate text-xs text-slate-400">{sessionTopic}</p>}
-          </div>
-          <Link
-            href={backHref}
-            className="shrink-0 rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
-          >
-            Open chat
-          </Link>
-        </header>
         <LiveKitRoom
-          className="min-h-0 flex-1"
+          className="flex min-h-0 flex-1 flex-col"
           serverUrl={info.url}
           token={info.token}
           connect
@@ -108,11 +163,35 @@ export default function MeetRoom({
           }}
           onError={(error) => setPhase({ kind: "error", message: error.message })}
           onMediaDeviceFailure={() =>
-            // Keep the call going; the user can still listen and chat.
-            console.warn("Camera or microphone unavailable.")
+            setMediaWarning(
+              "Your camera or microphone is unavailable. You can stay in the session, use chat, or check your browser permissions and retry the device control."
+            )
           }
         >
-          <VideoConference />
+          <SessionHeader
+            partnerName={partnerName}
+            sessionTopic={sessionTopic}
+            schedule={schedule}
+            chatHref={backHref}
+          />
+          {mediaWarning && (
+            <div
+              className="flex items-start justify-between gap-4 border-b border-amber-300/20 bg-amber-400/10 px-5 py-2 text-xs text-amber-100"
+              role="alert"
+            >
+              <span>{mediaWarning}</span>
+              <button
+                type="button"
+                className="shrink-0 font-semibold underline"
+                onClick={() => setMediaWarning("")}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <div className="min-h-0 flex-1">
+            <VideoConference />
+          </div>
         </LiveKitRoom>
       </div>
     );
@@ -130,6 +209,7 @@ export default function MeetRoom({
         </p>
         <h1 className="mt-2 text-2xl font-bold text-white">Study session with {partnerName}</h1>
         {sessionTopic && <p className="mt-1 text-sm text-slate-400">{sessionTopic}</p>}
+        {schedule && <p className="mt-1 text-xs text-slate-500">Scheduled {schedule}</p>}
       </div>
 
       {phase.kind === "error" ? (
@@ -162,6 +242,9 @@ export default function MeetRoom({
           />
           <p className="mt-3 text-center text-xs text-slate-500">
             Check your camera and microphone, then join. You&apos;ll appear as {myName}.
+          </p>
+          <p className="mt-1 text-center text-xs text-slate-500">
+            Leaving later disconnects only you; other participants can continue the session.
           </p>
         </div>
       )}

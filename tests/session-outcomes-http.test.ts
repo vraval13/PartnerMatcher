@@ -41,6 +41,7 @@ test("US-18 API: listing uses caller scope and stable pagination, and exposes on
     ]);
     const row = {
       id: session,
+      request_id: "44444444-4444-4444-8444-444444444444",
       requester_id: actor,
       receiver_id: partner,
       session_topic: "Spanish practice",
@@ -60,6 +61,7 @@ test("US-18 API: listing uses caller scope and stable pagination, and exposes on
     sessions: [
       {
         id: session,
+        connection_id: "44444444-4444-4444-8444-444444444444",
         topic: "Spanish practice",
         partner_name: "Maya",
         proposed_start: started,

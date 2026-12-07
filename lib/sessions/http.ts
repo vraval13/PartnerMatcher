@@ -9,10 +9,11 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const selection =
-  "id,requester_id,receiver_id,session_topic,proposed_start,proposed_end,outcome_status,session_outcomes(id,happened,submitted_at)";
+  "id,request_id,requester_id,receiver_id,session_topic,proposed_start,proposed_end,outcome_status,session_outcomes(id,happened,submitted_at)";
 
 type SessionRow = {
   id: string;
+  request_id: string;
   requester_id: string;
   receiver_id: string;
   session_topic: string | null;
@@ -67,6 +68,7 @@ async function publicSessions(db: SupabaseClient, rows: SessionRow[], userId: st
     const mine = row.session_outcomes[0] ?? null;
     return {
       id: row.id,
+      connection_id: row.request_id,
       topic: row.session_topic,
       partner_name: names.get(partnerId(row, userId)) ?? null,
       proposed_start: row.proposed_start,

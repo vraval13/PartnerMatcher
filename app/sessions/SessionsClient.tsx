@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  getSessionExperienceStatus,
   outcomeLabels,
   type OutcomeStatus,
   type SessionOutcome,
@@ -36,14 +37,21 @@ function formatTime(start: string, end: string) {
 function SessionCard({
   session,
   onSaved,
+  now,
 }: {
   session: StudySession;
   onSaved: (session: StudySession) => void;
+  now: number;
 }) {
   const [answer, setAnswer] = useState<"yes" | "no" | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hasEnded = session.can_report || session.my_outcome !== null;
+  const experienceStatus = getSessionExperienceStatus(
+    session.proposed_start,
+    session.proposed_end,
+    now
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -73,9 +81,11 @@ function SessionCard({
   }
 
   const label =
-    session.outcome_status === "unreported" && !hasEnded
+    experienceStatus === "scheduled"
       ? "Scheduled"
-      : outcomeLabels[session.outcome_status];
+      : experienceStatus === "active"
+        ? "In progress"
+        : outcomeLabels[session.outcome_status];
 
   return (
     <article className="rounded-2xl border p-5 sm:p-6" style={panelStyle}>
@@ -90,9 +100,38 @@ function SessionCard({
         </p>
       </div>
       <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>
-        With {session.partner_name || "your study partner"} ·{" "}
+        Participants: You and {session.partner_name || "your study partner"}
+      </p>
+      <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>
         {formatTime(session.proposed_start, session.proposed_end)}
       </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {experienceStatus !== "ended" && (
+          <Link
+            href={`/meet/${session.connection_id}?start=1`}
+            className={buttonClass}
+            style={experienceStatus === "active" ? confirmStyle : panelStyle}
+          >
+            {experienceStatus === "active" ? "Join active session" : "Open meeting room"}
+          </Link>
+        )}
+        <Link
+          href={`/messages?c=${session.connection_id}`}
+          className={buttonClass}
+          style={panelStyle}
+        >
+          Open chat
+        </Link>
+        {experienceStatus === "ended" && (
+          <Link
+            href={`/messages?c=${session.connection_id}&notes=1`}
+            className={buttonClass}
+            style={panelStyle}
+          >
+            View session notes
+          </Link>
+        )}
+      </div>
       {session.my_outcome && (
         <p className="mt-4 text-sm">
           Your report:{" "}
@@ -156,6 +195,7 @@ export default function SessionsClient() {
   const [page, setPage] = useState<SessionPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -168,6 +208,11 @@ export default function SessionsClient() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   async function refresh(cursor?: string | null) {
@@ -222,6 +267,7 @@ export default function SessionsClient() {
         <SessionCard
           key={session.id}
           session={session}
+          now={now}
           onSaved={(updated) => {
             setPage(
               (current) =>

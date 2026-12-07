@@ -68,6 +68,8 @@ export default async function MeetPage({
       myName={names[user.id] || user.email?.split("@")[0] || "Study partner"}
       partnerName={names[partnerId] ?? "your study partner"}
       sessionTopic={row.session_topic}
+      scheduledStart={row.proposed_start}
+      scheduledEnd={row.proposed_end}
     />
   );
 }
