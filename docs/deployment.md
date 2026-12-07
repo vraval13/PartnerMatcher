@@ -73,7 +73,7 @@ SMTP_FROM="PartnerMatcher <your-gmail-address>"  # must be the same Gmail addres
 GEMINI_API_KEY=<google-ai-studio-key>    # without it: keyword tags, template drafts/notes, Study Buddy notice
 # GEMINI_MODEL=gemini-3.8-flash          # optional override
 
-# Sprint 5 · US-26 video meetings — server-side only (optional)
+# Sprint 5 · US-26 one-to-one and US-28 group video meetings — server-side only (optional)
 LIVEKIT_URL=wss://<project>.livekit.cloud
 LIVEKIT_API_KEY=<livekit-api-key>
 LIVEKIT_API_SECRET=<livekit-api-secret>  # without LiveKit keys: chat works, calls return 503
@@ -157,8 +157,9 @@ Feature migrations live in `supabase/migrations/` and are applied in filename or
 6. `20261129032746_us18_study_sessions_us14_recurring_partners.sql` — US-18 + US-14
 7. `20261130000000_us19_activity_notifications.sql` — US-19 (defines the trigger function; confirm a trigger on `public.connections` calls it — see `database.md`)
 8. `20261201000000_us20_student_verification.sql` — US-20
+9. `20261206000000_us28_group_chat_video.sql` — US-28 (group chat and group video; also adds `group_messages` and `group_reads` to the `supabase_realtime` publication)
 
-After applying them, make sure **Realtime** is enabled for the project (chat, read receipts, typing).
+After applying them, make sure **Realtime** is enabled for the project (chat, read receipts, typing, group chat).
 
 ---
 

@@ -20,7 +20,7 @@ Every technology used in PartnerMatcher, why it was chosen, and the skill level 
 | AI                 | Google Gemini via `@google/genai` — structured output + function calling                    | ✅ in use (Sprint 5 · US-26, US-27) |
 | Video              | LiveKit Cloud — `livekit-server-sdk`, `livekit-client`, `@livekit/components-react`         | ✅ in use (Sprint 5 · US-26)        |
 | Email              | nodemailer over SMTP (Gmail + App Password)                                                 | ✅ in use (Sprint 5 · US-20)        |
-| Testing            | Node test runner via `tsx --test`; PGlite for real-Postgres RLS/migration tests (324 tests) | ✅ in use                           |
+| Testing            | Node test runner via `tsx --test`; PGlite for real-Postgres RLS/migration tests (341 tests) | ✅ in use                           |
 | E2E testing        | Playwright                                                                                  | 📋 planned                          |
 
 > There is no separate Express / Node.js backend server. The app calls Supabase directly from Next.js Server Components, Route Handlers, and Client Components via the Supabase JS SDK.
@@ -151,4 +151,4 @@ Key patterns:
 
 ---
 
-_Last updated: 2026-12-01 (Sprint 5 — Gemini, LiveKit, Supabase Realtime, nodemailer, `tsx --test` + PGlite)._
+_Last updated: 2026-12-06 (Sprint 5 — Gemini, LiveKit 1:1 + group video, Supabase Realtime, nodemailer, `tsx --test` + PGlite)._

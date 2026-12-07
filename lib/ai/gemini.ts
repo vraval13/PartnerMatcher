@@ -11,7 +11,7 @@
  */
 import { FinishReason, GoogleGenAI, ThinkingLevel } from "@google/genai";
 
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
 
 export type StructuredCall = (request: {
   system: string;

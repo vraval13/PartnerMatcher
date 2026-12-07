@@ -35,7 +35,7 @@ async function SignedInGroups() {
 
   return (
     <PageLayout user={user}>
-      <GroupsClient userId={user.id} />
+      <GroupsClient />
     </PageLayout>
   );
 }

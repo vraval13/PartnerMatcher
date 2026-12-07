@@ -22,6 +22,7 @@ Next.js Route Handlers wrap the logic that needs server-side checks, secrets or 
 | Notifications               | `GET notifications`, `PATCH notifications/[id]`                                                                                                                        | Sprint 5 · US-19                                              |
 | Student verification        | `GET/POST verification`, `POST verification/confirm`                                                                                                                   | Sprint 5 · US-20                                              |
 | Group study (RPC, no route) | `supabase.rpc("create_study_group")`, `supabase.rpc("join_study_group")`                                                                                               | Sprint 5 · US-21                                              |
+| Group chat & video          | `GET groups`, `GET/POST groups/[id]/messages`, `POST groups/[id]/read`, `GET/DELETE groups/[id]/members`, `POST groups/[id]/leave`, `POST groups/[id]/call`            | Sprint 5 · US-28                                              |
 
 ---
 
@@ -440,7 +441,7 @@ Notifications are written only by the `create_connection_notification()` databas
 
 ## Small group study sessions (Sprint 5 · US-21)
 
-There is no route handler. `/groups` calls two security-definer RPCs with the browser Supabase client; RLS lets signed-in students read `study_groups` and their own `study_group_members` rows, and blocks direct writes.
+Creating and joining have no route handler. `/groups` calls two security-definer RPCs with the browser Supabase client; RLS lets signed-in students read `study_groups` and their own `study_group_members` rows, and blocks direct writes.
 
 ```ts
 // Create a group for one of my listed goals (capacity 5, creator joins automatically)
@@ -456,6 +457,80 @@ await supabase.rpc("join_study_group", { target_group_id: groupId });
 | `GROUP_NOT_FOUND`         | The group doesn't exist                                       |
 | `GROUP_FULL`              | `participant_count` already equals `capacity`                 |
 | `GROUP_NOT_ELIGIBLE`      | None of your listed goals is compatible with the group's goal |
+
+Leaving a group and removing a member are route handlers — see **Group chat & group video** below.
+
+---
+
+## Group chat & group video (Sprint 5 · US-28)
+
+Every route requires a session and returns `Cache-Control: private, no-store`. Each one resolves the caller's membership once (`loadGroupAccess` in `lib/groups/http.ts`) before touching anything else, and RLS re-checks it through `public.is_study_group_member(group_id)`:
+
+| Outcome                               | Reply                  | Why                                                                        |
+| ------------------------------------- | ---------------------- | -------------------------------------------------------------------------- |
+| Group doesn't exist, or bad id        | `404 GROUP_NOT_FOUND`  | A non-member gets the same answer, so group ids can't be probed            |
+| Caller is not (or no longer) a member | `403 NOT_GROUP_MEMBER` | Distinguishable so an open tab can close itself after a leave or a removal |
+
+### `GET /api/v1/groups`
+
+The caller's group chats (`list_study_group_chats()` RPC), most recent activity first.
+
+```json
+{
+  "groups": [
+    {
+      "group_id": "uuid",
+      "goal_label": "NYU · CS-GY 6063 · Graphs",
+      "created_by": "uuid",
+      "capacity": 5,
+      "participant_count": 3,
+      "joined_at": "2026-12-01T10:00:00Z",
+      "last_message": {
+        "body": "See you at 5.",
+        "kind": "text",
+        "sender_id": "uuid",
+        "created_at": "…"
+      },
+      "last_sender_name": "Pat",
+      "unread_count": 4
+    }
+  ],
+  "unread_total": 4,
+  "me": "uuid"
+}
+```
+
+### `GET /api/v1/groups/[id]/messages?before=<ISO>&limit=<1-100>`
+
+Newest page (default 50) in ascending order, plus `has_more`, `me`, `members` (`user_id`, `display_name`, `joined_at`, `is_owner`, `is_me`), `reads` (every member's marker) and `group` (`goal_label`, `capacity`, `participant_count`, `created_by`, `can_message`, `is_owner`). `422` for an invalid `before`.
+
+`kind` is `text`, `call` (a meeting invitation) or `system` (a join, leave or removal notice written by the database).
+
+### `POST /api/v1/groups/[id]/messages`
+
+Body `{ "body": "text" }` → `201 { "message": { … } }`. The body is trimmed and blank-line runs collapsed. Errors: `422 EMPTY_MESSAGE | MESSAGE_TOO_LONG | INVALID_JSON`, `429 RATE_LIMITED` (30/min per student).
+
+### `POST /api/v1/groups/[id]/read`
+
+Sets the caller's own marker to now → `{ "last_read_at": "…" }`.
+
+### `GET /api/v1/groups/[id]/members`
+
+`{ group, members, me }` — the same `group` and `members` shapes as the thread. The browser polls this every 30 s so a removed member's open tab closes itself.
+
+### `DELETE /api/v1/groups/[id]/members`
+
+Body `{ "user_id": "uuid" }` → `{ group_id, removed_user_id, message }`. **Group creator only.** Calls `remove_study_group_member()`, which writes the removal notice before deleting the membership row. Errors: `422 INVALID_INPUT | INVALID_JSON`, `403 NOT_GROUP_OWNER`, `422 REMOVE_SELF_NOT_ALLOWED` (use leave instead), `404 NOT_GROUP_MEMBER`.
+
+### `POST /api/v1/groups/[id]/leave`
+
+No body → `{ group_id, left: true, message }`. Calls `leave_study_group()`. Errors: `404 NOT_GROUP_MEMBER`, `404 GROUP_NOT_FOUND`.
+
+### `POST /api/v1/groups/[id]/call`
+
+Body `{ "announce": true }` (optional) → `{ token, url, room, identity, name, expires_at }`. Signs a LiveKit token (2 h) for room `pm-group-<id>` only — one room per group, so every member meets in the same call — with `identity` = user id and `name` from the student's matching goal. No `roomCreate`, `roomList` or `roomAdmin` grants. `announce` posts a `call` message so the other members can join from the chat. Errors: `429 RATE_LIMITED` (10/min), `503 CALL_UNAVAILABLE` (LiveKit env not set).
+
+**Leaving or being removed revokes everything at once**: the membership row is the only thing these routes and RLS consult, so the next read, send, read-marker, roster poll or call request is refused, and Realtime stops delivering the group's messages.
 
 ---
 
@@ -496,4 +571,4 @@ A student proves they belong to the university named in their profile. The app e
 
 ---
 
-_Last updated: 2026-12-01 (Sprint 5 — AI assist, chat & video, Study Buddy, meeting notes, study sessions, recurring partners, notifications, group study, student verification)._
+_Last updated: 2026-12-06 (Sprint 5 — AI assist, chat & video, Study Buddy, meeting notes, study sessions, recurring partners, notifications, group study, student verification, group chat & group video)._

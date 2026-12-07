@@ -80,6 +80,7 @@ PartnerMatcher/
 │   ├── sessions/                   # US-18: /sessions — study sessions + outcome reporting
 │   ├── notifications/              # US-19: /notifications — activity feed, filters, mark read
 │   ├── groups/                     # US-21: /groups — create / join small study groups
+│   │   └── [id]/                   # US-28: group chat + meet/ — group video (members only)
 │   ├── messages/                   # US-26: /messages — partner chat + US-27 ✨ Notes drawer
 │   ├── meet/[id]/                  # US-26: /meet/[id] — LiveKit video meeting
 │   ├── assistant/                  # US-27: /assistant — Study Buddy AI agent
@@ -103,6 +104,7 @@ PartnerMatcher/
 │   │   │                           #   [id]/messages, read, call (US-26); [id]/notes (US-27)
 │   │   ├── conversations/          # US-26: chat conversation list
 │   │   ├── favorites/              # US-17: add/remove favorite partners
+│   │   ├── groups/                 # US-28: my groups; [id]/messages, read, members, leave, call
 │   │   ├── matches/                # US-04/05/07 ranked search (+ US-14 recurring suggestions)
 │   │   ├── matching-goals/         # US-01 goals, US-02 availability, previews, US-26 topic-tags
 │   │   ├── matching-status/        # US-16: pause/resume visibility
@@ -122,6 +124,7 @@ PartnerMatcher/
 │   ├── ai/                         # US-26/27: Gemini helper, request drafter, goal parser, session notes
 │   ├── agent/                      # US-27: Study Buddy loop, tools, Gemini session, HTTP handler
 │   ├── chat/                       # US-26: chat HTTP handlers + LiveKit call tokens
+│   ├── groups/                     # US-28: group chat/video handlers, member gate, call tokens
 │   ├── sessions/                   # US-18: session list/detail/outcome handlers + types
 │   ├── verification/               # US-20: token, institution domains, mailer (nodemailer), HTTP
 │   ├── matching/                   # Matching engine (US-01/04/05/07/14/16)
@@ -165,25 +168,25 @@ PartnerMatcher/
 
 ## Tech Stack
 
-| Layer           | Technology                              |
-| --------------- | --------------------------------------- |
-| Framework       | Next.js 16 (App Router, Turbopack)      |
-| Language        | TypeScript 5 (strict mode)              |
-| Styling         | Tailwind CSS v4 + CSS custom properties |
-| Runtime         | React 19                                |
-| Auth & Database | Supabase (PostgreSQL 15 + RLS)          |
-| Realtime        | Supabase Realtime (chat, typing, reads) |
-| Video           | LiveKit (`@livekit/components-react`)   |
-| AI              | Google Gemini (`@google/genai`)         |
-| Email           | nodemailer over SMTP (US-20)            |
-| Sessions        | `@supabase/ssr` cookie-based sessions   |
-| Package manager | Bun                                     |
-| Linter          | ESLint (Next.js config)                 |
-| Formatter       | Prettier                                |
-| Test runner     | Node.js built-in (`tsx --test`)         |
-| CI              | GitHub Actions                          |
-| Icons           | Inline SVG                              |
-| Fonts           | Geist Sans / Geist Mono                 |
+| Layer           | Technology                                                     |
+| --------------- | -------------------------------------------------------------- |
+| Framework       | Next.js 16 (App Router, Turbopack)                             |
+| Language        | TypeScript 5 (strict mode)                                     |
+| Styling         | Tailwind CSS v4 + CSS custom properties                        |
+| Runtime         | React 19                                                       |
+| Auth & Database | Supabase (PostgreSQL 15 + RLS)                                 |
+| Realtime        | Supabase Realtime (partner + group chat, typing, reads)        |
+| Video           | LiveKit (`@livekit/components-react`) — 1:1 and group meetings |
+| AI              | Google Gemini (`@google/genai`)                                |
+| Email           | nodemailer over SMTP (US-20)                                   |
+| Sessions        | `@supabase/ssr` cookie-based sessions                          |
+| Package manager | Bun                                                            |
+| Linter          | ESLint (Next.js config)                                        |
+| Formatter       | Prettier                                                       |
+| Test runner     | Node.js built-in (`tsx --test`)                                |
+| CI              | GitHub Actions                                                 |
+| Icons           | Inline SVG                                                     |
+| Fonts           | Geist Sans / Geist Mono                                        |
 
 ---
 
@@ -204,7 +207,9 @@ PartnerMatcher/
 | `/availability`              | Redesigned (US-26) — per-goal weekly slots, stat tiles, add / edit / delete with validation                                                 |
 | `/sessions`                  | US-18 — study sessions from accepted requests; report whether each one took place                                                           |
 | `/notifications`             | US-19 — connection activity feed with All / Unread filter and "Mark all as read"                                                            |
-| `/groups`                    | US-21 — start or join a small study group (3–5 students) for a compatible goal                                                              |
+| `/groups`                    | US-21 — start or join a small study group (3–5 students) for a compatible goal; US-28 unread badges                                         |
+| `/groups/[id]`               | US-28 — group chat (members only): real-time thread, roster, leave / remove a member                                                        |
+| `/groups/[id]/meet`          | US-28 — group video meeting (members only) — one LiveKit room per study group                                                               |
 | `/messages`                  | US-26 — one-to-one real-time chat with accepted partners; US-27 ✨ Notes drawer                                                             |
 | `/meet/[id]`                 | US-26 — LiveKit video meeting with a partner — device check, grid view, screen share                                                        |
 | `/assistant`                 | US-27 — Study Buddy AI agent with live step trace and approve-before-send proposals                                                         |
@@ -270,10 +275,12 @@ Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. Th
 | `tests/study-sessions-database.test.ts`       | US-18, US-14   | Real Postgres: accepting a request creates exactly one session; one report per participant; agree → `completed` / `not_completed`, disagree → `needs_verification`; `recurring_practice_partners` counts only completed same-skill sessions for discoverable, unpaused profiles                                                                                                                     | 2     |
 | `tests/student-verification.test.ts`          | US-20          | Send link: domain rules (known institutions, departmental vs alumni subdomains, academic fallback), AC3 mismatch stores nothing, cool-down and daily limit, SMTP vs console delivery, 503 in production without SMTP; confirm: invalid / expired / reused tokens                                                                                                                                    | 10    |
 | `tests/student-verification-database.test.ts` | US-20          | Real Postgres RLS: read own row without `token_hash`; no self-verification; single-use, expiring tokens (service role only); one mailbox → one account; badge lookup exposes only the domain and only for the current university                                                                                                                                                                    | 1     |
+| `tests/group-chat.test.ts`                    | US-28          | Group chat & video handlers: members-only gate (401 signed out, 404 for a stranger, 403 for a member who left or was removed) across all eight endpoints; thread paging + `has_more`, roster, read markers; send validation (422) and rate limit (429); LiveKit token grants exactly one room `pm-group-<id>` with no admin scopes; leave / remove-member RPC payloads and raised-error mapping     | 16    |
+| `tests/group-chat-database.test.ts`           | US-28          | Real Postgres RLS: create / join write system notices; an eligible non-member reads nothing and cannot post; no sender spoofing, no forged `system` lines, messages immutable and length-checked; per-user read markers and `list_study_group_chats()` unread counts; leaving or being removed revokes chat, roster and video in one step                                                           | 1     |
 
-**Total: 324 passing tests across 28 files** (`npm test`, verified 2026-12-01). All tests cover at least one error, edge, or permission case as required by the definition of done.
+**Total: 341 passing tests across 30 files** (`npm test`, verified 2026-12-06). All tests cover at least one error, edge, or permission case as required by the definition of done.
 
-> **Coverage gaps:** US-19 (activity notifications) and US-21 (small group study sessions) shipped without automated tests; they were verified manually. Adding a PGlite test for the `create_connection_notification()` trigger and for `create_study_group` / `join_study_group` (capacity, eligibility, idempotent join) is the next testing task.
+> **Coverage gaps:** US-19 (activity notifications) shipped without automated tests and was verified manually; adding a PGlite test for the `create_connection_notification()` trigger is the next testing task. US-21's `create_study_group` / `join_study_group` RPCs are now exercised by `tests/group-chat-database.test.ts`, which runs the US-21 migration before the US-28 one.
 
 ---
 
@@ -281,27 +288,28 @@ Tests use stubbed HTTP/auth, embedded PostgreSQL (PGlite), and a fixed clock. Th
 
 Apply migrations once to the team Supabase project via the SQL Editor or reviewed CLI workflow. Do not replay a manually applied migration.
 
-All 17 files live in `supabase/migrations/` and must be applied **in filename order**. Each is wrapped in a transaction.
+All 18 files live in `supabase/migrations/` and must be applied **in filename order**. Each is wrapped in a transaction.
 
-| Migration file                                                   | Sprint · Story   | Applied    | What it does                                                                                                                                                                                           |
-| ---------------------------------------------------------------- | ---------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `20261101014529_course_assignment_matching.sql`                  | 3 · US-01/04     | 2026-10-31 | Creates matching tables, RLS policies, atomic goal-creation RPC                                                                                                                                        |
-| `20261101020059_onboarding_course_insert.sql`                    | 3 · US-23        | 2026-10-31 | Adds authenticated INSERT permission for course catalog entries; duplicate retries reuse existing IDs                                                                                                  |
-| `20261102090000_us01_matching_information.sql`                   | 3 · US-01        | †          | Adds `category`, `subject_or_skill`, `proficiency_level` and version-2 goal information to `matching_goals`; legacy rows stay version 1                                                                |
-| `20261111000000_us08_connection_requests.sql`                    | 3 · US-08        | 2026-11-11 | Extends `connections` with `session_topic`, `proposed_start`, `proposed_end`; adds end-after-start check constraint                                                                                    |
-| `20261112090000_us07_us16_exam_pause.sql`                        | 3 · US-06/07/16  | †          | Adds `profiles.matching_paused`; paused students' goals are hidden from new searches/requests; `matching_goal_is_paused()` helper                                                                      |
-| `20261113000000_us17_favorite_partners.sql`                      | 3 · US-17        | †          | Adds `favorite_partners` + RLS                                                                                                                                                                         |
-| `20261114230330_us06_exam_preparation.sql`                       | 3 · US-06        | †          | Adds `exam_date`, `prep_start`, `prep_end` to `matching_goals`; `create_matching_goal` stores them                                                                                                     |
-| `20261115213000_us16_pause_authorization.sql`                    | 3 · US-16        | †          | Hardens `matching_goal_is_paused()` to reveal a paused state only for candidates eligible for one of the caller's goals                                                                                |
-| `20261118000000_us12_connection_cancelled_status.sql`            | 3 · US-12        | †          | Adds the `cancelled` connection status                                                                                                                                                                 |
-| `20261125000000_us09_duplicate_connection_prevention.sql`        | **5 · US-09**    | 2026-11-25 | Adds `goal_id`/`candidate_goal_id` to `connections`; replaces blanket `UNIQUE (requester_id, receiver_id)` with a partial unique index scoped to pending requests per session                          |
-| `20261126000000_ai_topic_tags.sql`                               | **5 · US-26**    | pending    | Adds `matching_goals.topic_tags` (≤8 kebab-case tags, GIN index) with keyword backfill for course goals; `create_matching_goal` stores tags; pause check accepts shared-tag matches                    |
-| `20261127180000_us21_group_study_sessions.sql`                   | **5 · US-21**    | pending    | Adds `study_groups` (capacity 3–5) + `study_group_members`, member-count trigger, `create_study_group()` / `join_study_group()` RPCs, read-only RLS                                                    |
-| `20261128000000_partner_chat.sql`                                | **5 · US-26**    | pending    | Adds `connection_messages` + `connection_reads` with participant-only RLS (send only on accepted connections, immutable messages), `list_conversations()` RPC, and Realtime publication entries        |
-| `20261129000000_session_notes.sql`                               | **5 · US-27**    | pending    | Adds `session_notes` with participant read, author-only insert (accepted connections) and delete                                                                                                       |
-| `20261129032746_us18_study_sessions_us14_recurring_partners.sql` | **5 · US-18/14** | †          | Adds `study_sessions` (created by a trigger when a request is accepted; backfills earlier accepted requests) + `session_outcomes`, `record_session_outcome()` and `recurring_practice_partners()` RPCs |
-| `20261130000000_us19_activity_notifications.sql`                 | **5 · US-19**    | †          | Adds the `create_connection_notification()` trigger: notifications for new, accepted, declined and cancelled requests                                                                                  |
-| `20261201000000_us20_student_verification.sql`                   | **5 · US-20**    | pending    | Adds `student_verifications` (read-own RLS, no client writes), `verified_students()` and `confirm_student_verification()` (service role only)                                                          |
+| Migration file                                                   | Sprint · Story   | Applied    | What it does                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------- | ---------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261101014529_course_assignment_matching.sql`                  | 3 · US-01/04     | 2026-10-31 | Creates matching tables, RLS policies, atomic goal-creation RPC                                                                                                                                                                                                              |
+| `20261101020059_onboarding_course_insert.sql`                    | 3 · US-23        | 2026-10-31 | Adds authenticated INSERT permission for course catalog entries; duplicate retries reuse existing IDs                                                                                                                                                                        |
+| `20261102090000_us01_matching_information.sql`                   | 3 · US-01        | †          | Adds `category`, `subject_or_skill`, `proficiency_level` and version-2 goal information to `matching_goals`; legacy rows stay version 1                                                                                                                                      |
+| `20261111000000_us08_connection_requests.sql`                    | 3 · US-08        | 2026-11-11 | Extends `connections` with `session_topic`, `proposed_start`, `proposed_end`; adds end-after-start check constraint                                                                                                                                                          |
+| `20261112090000_us07_us16_exam_pause.sql`                        | 3 · US-06/07/16  | †          | Adds `profiles.matching_paused`; paused students' goals are hidden from new searches/requests; `matching_goal_is_paused()` helper                                                                                                                                            |
+| `20261113000000_us17_favorite_partners.sql`                      | 3 · US-17        | †          | Adds `favorite_partners` + RLS                                                                                                                                                                                                                                               |
+| `20261114230330_us06_exam_preparation.sql`                       | 3 · US-06        | †          | Adds `exam_date`, `prep_start`, `prep_end` to `matching_goals`; `create_matching_goal` stores them                                                                                                                                                                           |
+| `20261115213000_us16_pause_authorization.sql`                    | 3 · US-16        | †          | Hardens `matching_goal_is_paused()` to reveal a paused state only for candidates eligible for one of the caller's goals                                                                                                                                                      |
+| `20261118000000_us12_connection_cancelled_status.sql`            | 3 · US-12        | †          | Adds the `cancelled` connection status                                                                                                                                                                                                                                       |
+| `20261125000000_us09_duplicate_connection_prevention.sql`        | **5 · US-09**    | 2026-11-25 | Adds `goal_id`/`candidate_goal_id` to `connections`; replaces blanket `UNIQUE (requester_id, receiver_id)` with a partial unique index scoped to pending requests per session                                                                                                |
+| `20261126000000_ai_topic_tags.sql`                               | **5 · US-26**    | pending    | Adds `matching_goals.topic_tags` (≤8 kebab-case tags, GIN index) with keyword backfill for course goals; `create_matching_goal` stores tags; pause check accepts shared-tag matches                                                                                          |
+| `20261127180000_us21_group_study_sessions.sql`                   | **5 · US-21**    | pending    | Adds `study_groups` (capacity 3–5) + `study_group_members`, member-count trigger, `create_study_group()` / `join_study_group()` RPCs, read-only RLS                                                                                                                          |
+| `20261128000000_partner_chat.sql`                                | **5 · US-26**    | pending    | Adds `connection_messages` + `connection_reads` with participant-only RLS (send only on accepted connections, immutable messages), `list_conversations()` RPC, and Realtime publication entries                                                                              |
+| `20261129000000_session_notes.sql`                               | **5 · US-27**    | pending    | Adds `session_notes` with participant read, author-only insert (accepted connections) and delete                                                                                                                                                                             |
+| `20261129032746_us18_study_sessions_us14_recurring_partners.sql` | **5 · US-18/14** | †          | Adds `study_sessions` (created by a trigger when a request is accepted; backfills earlier accepted requests) + `session_outcomes`, `record_session_outcome()` and `recurring_practice_partners()` RPCs                                                                       |
+| `20261130000000_us19_activity_notifications.sql`                 | **5 · US-19**    | †          | Adds the `create_connection_notification()` trigger: notifications for new, accepted, declined and cancelled requests                                                                                                                                                        |
+| `20261201000000_us20_student_verification.sql`                   | **5 · US-20**    | pending    | Adds `student_verifications` (read-own RLS, no client writes), `verified_students()` and `confirm_student_verification()` (service role only)                                                                                                                                |
+| `20261206000000_us28_group_chat_video.sql`                       | **5 · US-28**    | pending    | Adds `group_messages` + `group_reads` with member-only RLS via `is_study_group_member()`, join/leave/remove system notices, `leave_study_group()` / `remove_study_group_member()` / `list_study_group_chats()` RPCs, and Realtime publication entries for the two new tables |
 
 † Applied by a teammate or not yet recorded here — check **Supabase → Database → Migrations** (or `supabase migration list`) before running it. Never replay a migration that is already applied.
 
@@ -481,10 +489,11 @@ Sprint 5 takes PartnerMatcher from "find a partner and send a request" to the fu
 | US-19    | Receive activity notifications                                                         | Bavan B    | 0.12.1       | ✅     |
 | US-20    | Verify student identity                                                                | Vyom Raval | 0.13.0       | ✅     |
 | US-21    | Create a small group study session                                                     | chicream   | 0.12.1       | ✅     |
+| US-28 🆕 | Group Chat and Video for Study Groups                                                  | Vyom Raval | 0.14.0       | ✅     |
 
-US-26 and US-27 are new stories added to the backlog during this sprint.
+US-26, US-27 and US-28 are new stories added to the backlog during this sprint.
 
-**Sprint 5 at a glance:** 9 stories · 8 new migrations · 7 new pages · 20 new API endpoints · test suite now **324 tests in 28 files**.
+**Sprint 5 at a glance:** 10 stories · 9 new migrations · 9 new pages · 28 new API endpoints · test suite now **341 tests in 30 files**.
 
 ---
 
@@ -622,6 +631,15 @@ For skill / language practice goals, partners you have practiced with successful
 - RLS: any signed-in student can read groups; members see only their own membership rows; no direct writes (RPCs only); anonymous access revoked.
 - Migration `20261127180000_us21_group_study_sessions.sql`. `/groups` has no sidebar entry yet — open it directly.
 
+#### US-28 🆕 — Group Chat and Video for Study Groups (v0.14.0)
+
+- **`/groups/[id]`** — each study group now has its own chat: an ascending thread with day separators, the member roster, unread counts on the `/groups` cards, and new messages arriving over Supabase Realtime without a refresh.
+- **`/groups/[id]/meet`** — one LiveKit room per group (`pm-group-<id>`, 2 h token TTL, `roomJoin` + publish only — never `roomCreate`, `roomList` or `roomAdmin`). Starting a call posts a "started a group video meeting" card into the group chat.
+- **Members only.** All eight endpoints share one gate: `401` when signed out, `404 GROUP_NOT_FOUND` for a student who is not a member (a stranger can't even learn the group exists), and `403 NOT_GROUP_MEMBER` for someone who was a member and left or was removed. The same rules are enforced in Postgres by RLS, so a client talking straight to PostgREST gets the same answers.
+- **Membership changes revoke access in one step.** `leave_study_group()` and `remove_study_group_member()` (owner only) delete the membership row, decrement `participant_count` and write a system notice; chat history, the roster, read markers and video tokens all become unreachable immediately. Errors: `NOT_GROUP_OWNER`, `REMOVE_SELF_NOT_ALLOWED`, `NOT_GROUP_MEMBER`, `GROUP_NOT_FOUND`.
+- **System notices** ("Alice A. started this study group.", "… joined", "… left", "… was removed") are written by the server/trigger; members can only insert `kind = 'text'` lines as themselves, and messages are immutable.
+- `group_messages` and `group_reads` are published to Realtime; `study_group_members` deliberately is **not**, because Realtime does not apply RLS to DELETE events. Migration `20261206000000_us28_group_chat_video.sql`. 17 new tests (`tests/group-chat.test.ts`, `tests/group-chat-database.test.ts`).
+
 #### Other Sprint 5 changes
 
 - **US-15 fix** — partner previews are blocked when the candidate's matching is paused.
@@ -650,15 +668,22 @@ For skill / language practice goals, partners you have practiced with successful
 | PATCH      | `/api/v1/notifications/[id]`              | US-19 | Mark one notification read                     |
 | GET / POST | `/api/v1/verification`                    | US-20 | Verification status / send the email link      |
 | POST       | `/api/v1/verification/confirm`            | US-20 | Confirm the emailed token                      |
+| GET        | `/api/v1/groups`                          | US-28 | My study groups with unread counts             |
+| GET / POST | `/api/v1/groups/[id]/messages`            | US-28 | Read group history / send a group message      |
+| POST       | `/api/v1/groups/[id]/read`                | US-28 | Update my group read marker                    |
+| GET        | `/api/v1/groups/[id]/members`             | US-28 | Group roster (members only)                    |
+| DELETE     | `/api/v1/groups/[id]/members`             | US-28 | Owner removes a member                         |
+| POST       | `/api/v1/groups/[id]/leave`               | US-28 | Leave the group                                |
+| POST       | `/api/v1/groups/[id]/call`                | US-28 | Group LiveKit token (optionally announce)      |
 
-`POST /api/v1/matches` also gained `include_recurring` (US-14) and returns `verified_students` (US-20). US-21 uses Supabase RPCs (`create_study_group`, `join_study_group`) instead of a route handler. Full request/response details: [docs/api.md](docs/api.md).
+`POST /api/v1/matches` also gained `include_recurring` (US-14) and returns `verified_students` (US-20). Creating and joining a group (US-21) still use Supabase RPCs (`create_study_group`, `join_study_group`) instead of a route handler. Full request/response details: [docs/api.md](docs/api.md).
 
 #### Sprint 5 setup checklist
 
 1. Apply the pending migrations above in filename order (Supabase SQL Editor or `supabase db push`), after checking the migration history.
-2. Make sure Realtime is enabled for the project (chat).
+2. Make sure Realtime is enabled for the project (partner chat and group chat).
 3. Set server-only env vars locally (`.env.local`) and in **Vercel → Settings → Environment Variables**: `GEMINI_API_KEY`, `LIVEKIT_*`, `SUPABASE_SERVICE_ROLE_KEY`, `SMTP_*`, `APP_URL` — then redeploy.
-4. Run `npm test` (324 passing) and `bun run lint` before merging `vraval` → `main`.
+4. Run `npm test` (341 passing) and `bun run lint` before merging `vraval` → `main`.
 
 ---
 

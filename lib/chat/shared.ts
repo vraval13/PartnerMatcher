@@ -62,7 +62,10 @@ export function callRoomName(connectionId: string) {
 }
 
 /** Insert a message into an ascending list, ignoring duplicates (realtime + POST echo). */
-export function mergeMessages(list: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+export function mergeMessages<T extends { id: string; created_at: string }>(
+  list: T[],
+  incoming: T[]
+): T[] {
   const byId = new Map(list.map((m) => [m.id, m]));
   for (const m of incoming) byId.set(m.id, m);
   return [...byId.values()].sort(

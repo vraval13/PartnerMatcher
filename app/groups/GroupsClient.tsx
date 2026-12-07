@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import type { GroupChatSummary } from "@/lib/groups/shared";
 
 type Goal = {
   id: string;
@@ -64,12 +66,26 @@ function errorMessage(error: { message?: string; code?: string } | null) {
 type GroupsData = {
   goals: Goal[] | null;
   groups: Group[] | null;
+  /** US-28 — the groups I belong to, keyed by group id, with unread counts. */
+  mine: Map<string, GroupChatSummary>;
   error: string;
 };
 
+/** US-28 — my group chats. Empty on failure: the list still renders. */
+async function fetchMyGroupChats(): Promise<Map<string, GroupChatSummary>> {
+  try {
+    const res = await fetch("/api/v1/groups", { cache: "no-store" });
+    if (!res.ok) return new Map();
+    const data = (await res.json()) as { groups?: GroupChatSummary[] };
+    return new Map((data.groups ?? []).map((g) => [g.group_id, g]));
+  } catch {
+    return new Map();
+  }
+}
+
 async function fetchGroupsData(): Promise<GroupsData> {
   const supabase = getSupabase();
-  const [goalResult, groupResult] = await Promise.all([
+  const [goalResult, groupResult, mine] = await Promise.all([
     supabase
       .from("matching_goals")
       .select(
@@ -83,10 +99,12 @@ async function fetchGroupsData(): Promise<GroupsData> {
         "id,matching_goal_id,capacity,participant_count,created_at,matching_goals(category,mode,institution,course_code,topic,assignment_id,exam_date,subject_or_skill)"
       )
       .order("created_at", { ascending: false }),
+    fetchMyGroupChats(),
   ]);
   return {
     goals: goalResult.error ? null : ((goalResult.data || []) as Goal[]),
     groups: groupResult.error ? null : ((groupResult.data || []) as Group[]),
+    mine,
     error: groupResult.error?.message || goalResult.error?.message || "",
   };
 }
@@ -95,9 +113,10 @@ const card = { backgroundColor: "var(--bg-card)", borderColor: "var(--border-car
 const muted = { color: "var(--text-muted)" };
 const sub = { color: "var(--text-sub)" };
 
-export function GroupsClient({ userId }: { userId: string }) {
+export function GroupsClient() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [mine, setMine] = useState<Map<string, GroupChatSummary>>(new Map());
   const [selectedGoal, setSelectedGoal] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -111,6 +130,7 @@ export function GroupsClient({ userId }: { userId: string }) {
       setSelectedGoal((current) => current || goals[0]?.id || "");
     }
     if (data.groups) setGroups(data.groups);
+    setMine(data.mine);
     setError(data.error);
     setLoading(false);
   }, []);
@@ -294,6 +314,9 @@ export function GroupsClient({ userId }: { userId: string }) {
           {groups.map((group) => {
             const full = group.participant_count >= group.capacity;
             const spots = group.capacity - group.participant_count;
+            // US-28 — chat and video belong to members of this group only.
+            const membership = mine.get(group.id);
+            const unread = membership?.unread_count ?? 0;
             return (
               <article
                 key={group.id}
@@ -319,22 +342,55 @@ export function GroupsClient({ userId }: { userId: string }) {
                   </span>
                 </div>
                 <p className="mt-2 text-sm" style={muted}>
-                  {full
-                    ? "This group has reached its five-student limit."
-                    : String(spots) + " spot" + (spots === 1 ? "" : "s") + " available"}
+                  {membership
+                    ? "You are a member — group chat and video are open to you."
+                    : full
+                      ? "This group has reached its five-student limit."
+                      : String(spots) + " spot" + (spots === 1 ? "" : "s") + " available"}
                 </p>
-                <button
-                  onClick={() => void joinGroup(group.id)}
-                  disabled={full || busyId === group.id}
-                  className="mt-4 rounded-xl border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-                  style={
-                    full
-                      ? { borderColor: "var(--border-card)", color: "var(--text-muted)" }
-                      : { borderColor: "var(--brand)", color: "var(--brand)" }
-                  }
-                >
-                  {busyId === group.id ? "Joining…" : full ? "Group full" : "Join group"}
-                </button>
+                {membership ? (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Link
+                      href={`/groups/${group.id}`}
+                      className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold"
+                      style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+                    >
+                      Open group chat
+                      {unread > 0 && (
+                        <span
+                          className="rounded-full px-1.5 text-xs font-bold"
+                          style={{
+                            backgroundColor: "var(--brand-fg)",
+                            color: "var(--brand-strong)",
+                          }}
+                          aria-label={`${unread} unread message${unread === 1 ? "" : "s"}`}
+                        >
+                          {unread}
+                        </span>
+                      )}
+                    </Link>
+                    <Link
+                      href={`/groups/${group.id}/meet?start=1`}
+                      className="rounded-xl border px-4 py-2 text-sm font-semibold"
+                      style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                    >
+                      Video call
+                    </Link>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => void joinGroup(group.id)}
+                    disabled={full || busyId === group.id}
+                    className="mt-4 rounded-xl border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                    style={
+                      full
+                        ? { borderColor: "var(--border-card)", color: "var(--text-muted)" }
+                        : { borderColor: "var(--brand)", color: "var(--brand)" }
+                    }
+                  >
+                    {busyId === group.id ? "Joining…" : full ? "Group full" : "Join group"}
+                  </button>
+                )}
               </article>
             );
           })}
