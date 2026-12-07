@@ -77,6 +77,9 @@ GEMINI_API_KEY=<google-ai-studio-key>    # without it: keyword tags, template dr
 LIVEKIT_URL=wss://<project>.livekit.cloud
 LIVEKIT_API_KEY=<livekit-api-key>
 LIVEKIT_API_SECRET=<livekit-api-secret>  # without LiveKit keys: chat works, calls return 503
+
+# Sprint 5 · US-29 session reminders — server-side only (required for reminders to fire)
+CRON_SECRET=<long-random-string>         # the Bearer token the reminder cron route requires
 ```
 
 > `SUPABASE_SERVICE_ROLE_KEY` is used by the dev-only `/api/auth/register` route and by the
@@ -114,6 +117,47 @@ the `SMTP_*` values change.
 
 In local development without `SMTP_*`, the link is printed to the `next dev` terminal. In
 production a missing SMTP config returns `503 EMAIL_NOT_CONFIGURED`; there is no silent no-op.
+
+---
+
+## Session reminders scheduler (US-29)
+
+Reminders are not sent by a page load — a scheduler calls `/api/v1/cron/session-reminders` every few
+minutes, and the route runs `public.dispatch_session_reminders()` with the service-role key. The
+dispatcher claims each reminder before writing it, so a run that is late, repeated, or overlapping
+with another cannot double-remind: the cadence only sets how precise the lead time is.
+
+**Vercel Cron (what the repo is set up for).** `vercel.json` already declares the job:
+
+```json
+{ "crons": [{ "path": "/api/v1/cron/session-reminders", "schedule": "*/5 * * * *" }] }
+```
+
+1. Generate a secret — `openssl rand -hex 32` — and add it as `CRON_SECRET` in
+   **Vercel → Settings → Environment Variables** (Production, and Preview if you want reminders
+   there). Vercel sends it automatically as `Authorization: Bearer $CRON_SECRET`; you do not
+   configure the header anywhere.
+2. Make sure `SUPABASE_SERVICE_ROLE_KEY` is set in the same environment — the route needs it to call
+   a function that `authenticated` may not execute.
+3. Redeploy, then check **Vercel → Settings → Cron Jobs** for the next run, and the function logs for
+   the `{ reminders, partner, group, now }` result.
+
+Without `CRON_SECRET` the route answers `503 CRON_NOT_CONFIGURED` and never builds a service-role
+client — reminders simply don't fire, which is deliberate: dispatching unauthenticated would let
+anyone trigger notifications. A wrong or missing token is `401 UNAUTHORIZED`.
+
+> Cron jobs on Vercel's Hobby plan run at most once a day and the schedule is not honoured exactly.
+> For a 5-minute cadence, use a Pro project or one of the alternatives below.
+
+**Alternatives** — any of them works; the route is the only thing that needs reaching:
+
+- **Supabase `pg_cron` + `pg_net`** (no Vercel cron needed, and the most direct): enable both
+  extensions, then schedule the function itself —
+  `select cron.schedule('session-reminders', '*/5 * * * *', $$select public.dispatch_session_reminders()$$);`
+  This runs inside the database as the table owner, so it needs no `CRON_SECRET` and no HTTP hop.
+- **GitHub Actions** on a `schedule:` trigger, calling the route with
+  `curl -H "Authorization: Bearer $CRON_SECRET"` and `CRON_SECRET` stored as a repository secret.
+- Any external scheduler (cron-job.org, Upstash QStash, EventBridge) sending the same Bearer header.
 
 ---
 
@@ -158,8 +202,9 @@ Feature migrations live in `supabase/migrations/` and are applied in filename or
 7. `20261130000000_us19_activity_notifications.sql` — US-19 (defines the trigger function; confirm a trigger on `public.connections` calls it — see `database.md`)
 8. `20261201000000_us20_student_verification.sql` — US-20
 9. `20261206000000_us28_group_chat_video.sql` — US-28 (group chat and group video; also adds `group_messages` and `group_reads` to the `supabase_realtime` publication)
+10. `20261207000000_us29_session_reminders.sql` — US-29 (preferences, group meetings, the reminder log and `dispatch_session_reminders()`; needs US-18, US-19 and US-28 already applied)
 
-After applying them, make sure **Realtime** is enabled for the project (chat, read receipts, typing, group chat).
+After applying them, make sure **Realtime** is enabled for the project (chat, read receipts, typing, group chat), and set up the reminder scheduler (see above) — US-29 is the one feature that does nothing until something calls it on a schedule.
 
 ---
 
@@ -227,4 +272,4 @@ Supabase Dashboard → Settings → Database → Backups → Create a backup.
 
 ---
 
-_Last updated: 2026-12-01 (Sprint 5 — Gmail SMTP, Gemini and LiveKit env vars, Sprint 5 migration order)._
+_Last updated: 2026-12-06 (Sprint 5 — Gmail SMTP, Gemini and LiveKit env vars, `CRON_SECRET` and the US-29 reminder scheduler, Sprint 5 migration order)._

@@ -4,6 +4,13 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { PageLayout } from "@/app/components/PageLayout";
+import {
+  DEFAULT_PREFERENCES,
+  LEAD_MINUTE_CHOICES,
+  isLeadMinutes,
+  leadLabel,
+  type NotificationPreferences,
+} from "@/lib/reminders/shared";
 
 /* -------------------------------------------------------------------------- */
 /*  Types & data                                                              */
@@ -18,6 +25,14 @@ type Notification = {
     connection_id?: string;
     actor_id?: string;
     event?: string;
+    // US-29 session reminders carry everything the reminder shows (AC 2).
+    session_kind?: "partner" | "group";
+    session_id?: string;
+    group_id?: string;
+    starts_at?: string;
+    duration_minutes?: number;
+    meeting_path?: string;
+    details_path?: string;
   } | null;
   is_read: boolean;
   created_at: string;
@@ -41,11 +56,33 @@ async function patchRead(id: string): Promise<boolean> {
   return response.ok;
 }
 
+/** US-29 AC 4 — read the student's own reminder preferences. */
+async function fetchPreferences(): Promise<NotificationPreferences> {
+  const response = await fetch("/api/v1/me/preferences", { cache: "no-store" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Could not load reminder settings.");
+  return result.preferences ?? DEFAULT_PREFERENCES;
+}
+
+/** US-29 AC 4 — save a patch; the server merges it onto the current row. */
+async function patchPreferences(
+  patch: Partial<NotificationPreferences>
+): Promise<NotificationPreferences> {
+  const response = await fetch("/api/v1/me/preferences", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Could not save reminder settings.");
+  return result.preferences ?? DEFAULT_PREFERENCES;
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Presentation helpers                                                      */
 /* -------------------------------------------------------------------------- */
 
-type Kind = "request" | "accepted" | "rejected" | "cancelled" | "other";
+type Kind = "request" | "accepted" | "rejected" | "cancelled" | "reminder" | "updated" | "other";
 
 function kindOf(n: Notification): Kind {
   const event = n.metadata?.event ?? n.type;
@@ -53,6 +90,16 @@ function kindOf(n: Notification): Kind {
   if (event === "connection_accepted") return "accepted";
   if (event === "connection_rejected") return "rejected";
   if (event === "connection_cancelled") return "cancelled";
+  // US-29: reminders, and the notices that keep them honest (AC 1, AC 3).
+  if (event === "session_reminder") return "reminder";
+  if (event === "session_cancelled" || event === "group_meeting_cancelled") return "cancelled";
+  if (
+    event === "session_updated" ||
+    event === "group_meeting_scheduled" ||
+    event === "group_meeting_updated"
+  ) {
+    return "updated";
+  }
   return "other";
 }
 
@@ -88,6 +135,20 @@ const KIND_STYLE: Record<
     label: "Cancelled",
     cta: "Open requests",
   },
+  reminder: {
+    accent: "var(--brand)",
+    bg: "var(--brand-soft-bg)",
+    icon: "clock",
+    label: "Reminder",
+    cta: "View session",
+  },
+  updated: {
+    accent: "#ca8a04",
+    bg: "rgba(202,138,4,0.1)",
+    icon: "calendar",
+    label: "Rescheduled",
+    cta: "View session",
+  },
   other: {
     accent: "#64748b",
     bg: "rgba(100,116,139,0.1)",
@@ -97,8 +158,11 @@ const KIND_STYLE: Record<
   },
 };
 
-function ctaHref(kind: Kind) {
-  return kind === "rejected" ? "/partners" : "/requests";
+/** Session notifications say where they belong; the rest fall back to requests. */
+function ctaHref(kind: Kind, n: Notification) {
+  if (n.metadata?.details_path) return n.metadata.details_path;
+  if (kind === "rejected") return "/partners";
+  return "/requests";
 }
 
 const ICONS = {
@@ -112,6 +176,11 @@ const ICONS = {
     "M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15",
   checks: "M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16",
   arrow: "M5 12h14M12 5l7 7-7 7",
+  clock: "M12 6v6l4 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z",
+  calendar:
+    "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+  video:
+    "M23 7l-7 5 7 5V7zM14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z",
 } as const;
 
 function Icon({ name, size = 18 }: { name: keyof typeof ICONS; size?: number }) {
@@ -280,7 +349,8 @@ export function NotificationsClient({ user }: { user: User }) {
                 Notifications
               </h1>
               <p className="mt-2 max-w-xl text-sm leading-6" style={{ color: "var(--text-muted)" }}>
-                Stay updated when students send, accept, decline or cancel study requests.
+                Stay updated when students send, accept, decline or cancel study requests — and get
+                reminded before your scheduled study sessions.
               </p>
             </div>
 
@@ -298,6 +368,9 @@ export function NotificationsClient({ user }: { user: User }) {
               </span>
             </button>
           </header>
+
+          {/* US-29 AC 4 — reminder preferences live with the notifications. */}
+          <ReminderSettings />
 
           {/* ----------------------------- Toolbar ------------------------------ */}
           <div className="mb-6 mt-7 flex flex-wrap items-center justify-between gap-3">
@@ -457,6 +530,153 @@ export function NotificationsClient({ user }: { user: User }) {
 /*  Pieces                                                                    */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * US-29 AC 4 — the switch that governs optional session reminders, plus how far
+ * ahead they arrive. Turning it off silences reminders only; a session that is
+ * moved or cancelled still notifies you, because that is not optional news.
+ */
+function ReminderSettings() {
+  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchPreferences()
+      .then((data) => active && setPrefs(data))
+      .catch((err) => {
+        if (!active) return;
+        setFailed(true);
+        setNote(err instanceof Error ? err.message : "Could not load reminder settings.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function save(patch: Partial<NotificationPreferences>) {
+    if (!prefs) return;
+    const previous = prefs;
+    setPrefs({ ...prefs, ...patch }); // optimistic
+    setSaving(true);
+    setFailed(false);
+    try {
+      const next = await patchPreferences(patch);
+      setPrefs(next);
+      setNote(
+        next.session_reminders
+          ? `Reminders on · ${leadLabel(next.reminder_lead_minutes)}.`
+          : "Reminders off. You can turn them back on at any time."
+      );
+    } catch (err) {
+      setPrefs(previous);
+      setFailed(true);
+      setNote(err instanceof Error ? err.message : "Could not save reminder settings.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const on = prefs?.session_reminders ?? false;
+
+  return (
+    <section
+      id="reminders"
+      aria-label="Session reminders"
+      className="mt-7 rounded-2xl border px-4 py-4 sm:px-5"
+      style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 gap-3">
+          <div
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+            style={{ backgroundColor: "var(--brand-soft-bg)", color: "var(--brand)" }}
+          >
+            <Icon name="clock" size={18} />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold" style={{ color: "var(--text-heading)" }}>
+              Session reminders
+            </h2>
+            <p className="mt-1 text-sm leading-6" style={{ color: "var(--text-muted)" }}>
+              A heads-up before each scheduled session with your partners and study groups.
+              Rescheduled and cancelled sessions always notify you.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {prefs && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={saving}
+                onChange={(event) => save({ session_reminders: event.target.checked })}
+                className="h-4 w-4 cursor-pointer disabled:opacity-50"
+                style={{ accentColor: "var(--brand)" }}
+              />
+              <span style={{ color: "var(--text-sub)" }}>{on ? "On" : "Off"}</span>
+            </label>
+          )}
+        </div>
+      </div>
+
+      {prefs && (
+        <div
+          className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4"
+          style={{ borderColor: "var(--border-card)" }}
+        >
+          <label
+            htmlFor="reminder-lead"
+            className="text-sm font-medium"
+            style={{ color: "var(--text-sub)" }}
+          >
+            Remind me
+          </label>
+          <select
+            id="reminder-lead"
+            value={prefs.reminder_lead_minutes}
+            disabled={saving || !on}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              if (isLeadMinutes(value)) save({ reminder_lead_minutes: value });
+            }}
+            className="rounded-xl border px-3 py-2 text-sm font-semibold transition disabled:opacity-50"
+            style={{
+              backgroundColor: "var(--bg-page)",
+              borderColor: "var(--border-card)",
+              color: "var(--text-heading)",
+            }}
+          >
+            {LEAD_MINUTE_CHOICES.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {leadLabel(minutes)}
+              </option>
+            ))}
+          </select>
+          {note && (
+            <span
+              role="status"
+              className="text-sm"
+              style={{ color: failed ? "#b91c1c" : "var(--text-muted)" }}
+            >
+              {saving ? "Saving…" : note}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!prefs && failed && (
+        <p role="alert" className="mt-3 text-sm" style={{ color: "#b91c1c" }}>
+          {note}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function NotificationCard({
   notification: n,
   now,
@@ -530,6 +750,19 @@ function NotificationCard({
               {now ? timeAgo(n.created_at, now) : ""}
             </time>
 
+            {/* US-29 AC 2 — a reminder for an online session gets you in. */}
+            {kind === "reminder" && n.metadata?.meeting_path && (
+              <Link
+                href={n.metadata.meeting_path}
+                onClick={() => unread && onRead()}
+                className="inline-flex items-center gap-1 font-semibold transition hover:opacity-80"
+                style={{ color: "var(--brand)" }}
+              >
+                <Icon name="video" size={13} />
+                Join the meeting
+              </Link>
+            )}
+
             <span className="ml-auto flex items-center gap-3">
               {unread && (
                 <button
@@ -542,7 +775,7 @@ function NotificationCard({
                 </button>
               )}
               <Link
-                href={ctaHref(kind)}
+                href={ctaHref(kind, n)}
                 onClick={() => unread && onRead()}
                 className="inline-flex items-center gap-1 font-semibold transition hover:opacity-80"
                 style={{ color: "var(--brand)" }}
