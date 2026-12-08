@@ -16,6 +16,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createRateLimiter } from "../matching/topic-tags";
+import { connectionIsOpen } from "../safety/blocks";
 import {
   MAX_MESSAGE_LENGTH,
   THREAD_PAGE_SIZE,
@@ -209,7 +210,7 @@ export async function getThread(
       session_topic: row.session_topic,
       partner_id: partnerId,
       partner_name: names[partnerId] ?? null,
-      can_message: row.status === "accepted",
+      can_message: row.status === "accepted" && (await connectionIsOpen(db, connectionId)),
     };
     return reply({
       connection,
@@ -276,6 +277,12 @@ export async function sendMessage(
       .insert({ connection_id: connectionId, sender_id: user.id, kind: "text", body })
       .select(MESSAGE_FIELDS)
       .single();
+    // RLS refuses the insert when either student has blocked the other.
+    if (error?.code === "42501")
+      return reply(
+        { error: "You can't message this student.", code: "INTERACTION_UNAVAILABLE" },
+        403
+      );
     if (error) throw error;
     return reply({ message: data as ChatMessage }, 201);
   } catch {

@@ -44,7 +44,9 @@ function db(lookup: (url: URL, init?: RequestInit) => unknown, signedIn = true) 
     auth: { persistSession: false, autoRefreshToken: false },
     global: {
       fetch: async (input, init) => {
-        const data = lookup(new URL(String(input)), init);
+        const url = new URL(String(input));
+        // US-30: nobody is blocked in these tests.
+        const data = url.pathname.endsWith("/user_blocks") ? [] : lookup(url, init);
         return new Response(JSON.stringify(data), {
           status: 200,
           headers: { "Content-Type": "application/json" },

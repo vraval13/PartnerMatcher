@@ -574,6 +574,23 @@ The scheduler's route, not a user route. It requires `Authorization: Bearer $CRO
 
 ---
 
+## Block and report (Sprint 5 · US-30)
+
+All routes need a signed-in user.
+
+| Endpoint                            | Body                                      | Success                                                    | Notes                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/blocks`                | —                                         | `200 { blocked: [{ user_id, display_name, blocked_at }] }` | The caller's own list.                                                                                                                                    |
+| `POST /api/v1/blocks`               | `{ "user_id": uuid }`                     | `201`, or `200` if already blocked                         | `404 USER_NOT_FOUND`, `422 CANNOT_TARGET_SELF`.                                                                                                           |
+| `DELETE /api/v1/blocks/{userId}`    | —                                         | `200 { blocked: false }`                                   | `404 NOT_BLOCKED`.                                                                                                                                        |
+| `POST /api/v1/reports`              | `{ "user_id", "reason", "description"? }` | `201`, or `200 { duplicate: true }`                        | `reason`: `harassment`, `inappropriate_content`, `spam`, `impersonation`, `safety`, `other`. Description up to 1000 characters. `429` above 5 per minute. |
+| `GET /api/v1/admin/reports?status=` | —                                         | `200 { reports }`                                          | Administrators only; everyone else gets `404`.                                                                                                            |
+| `PATCH /api/v1/admin/reports/{id}`  | `{ "status": "reviewed" \| "dismissed" }` | `200`                                                      | Administrators only.                                                                                                                                      |
+
+Connection requests, messages and meetings blocked this way answer `403 INTERACTION_UNAVAILABLE`.
+
+---
+
 ## Student verification (Sprint 5 · US-20)
 
 A student proves they belong to the university named in their profile. The app emails a single-use link to their institutional address, and the student opens it to confirm. A verified student shows a **Verified student · `<domain>`** badge on `/profile`, on partner match cards and on `/partners/profile/[goalId]`.

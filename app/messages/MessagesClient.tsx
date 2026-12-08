@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel, User } from "@supabase/supabase-js";
 import { PageLayout } from "@/app/components/PageLayout";
+import { UserSafetyActions } from "@/app/components/UserSafetyActions";
 import { createClient } from "@/lib/supabase/client";
 import { NotesPanel } from "./NotesPanel";
 import {
@@ -431,6 +432,7 @@ function Thread({
   const router = useRouter();
   const [notesOpen, setNotesOpen] = useState(openNotes);
   const closeNotes = useCallback(() => setNotesOpen(false), []);
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const [info, setInfo] = useState<ThreadInfo | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -616,6 +618,17 @@ function Thread({
     }
   };
 
+  // Blocking or unblocking changes whether this thread accepts messages.
+  const refreshInfo = async () => {
+    try {
+      const data = await api<ThreadResponse>(`/api/v1/connections/${connectionId}/messages`);
+      setInfo(data.connection);
+      setSendError(null);
+    } catch {
+      // The server still enforces the block; the next load shows the new state.
+    }
+  };
+
   const startCall = () => router.push(`/meet/${connectionId}?start=1`);
   const joinCall = () => router.push(`/meet/${connectionId}`);
 
@@ -688,18 +701,49 @@ function Thread({
         >
           ✨<span className="hidden sm:inline">Notes</span>
         </button>
+        {partnerId && (
+          <button
+            type="button"
+            onClick={() => setSafetyOpen((o) => !o)}
+            aria-expanded={safetyOpen}
+            aria-label="Block or report"
+            title="Block or report"
+            className="flex shrink-0 items-center rounded-xl border px-2.5 py-2 text-sm font-semibold transition hover:opacity-80"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-card)",
+              color: "var(--text-sub)",
+            }}
+          >
+            ⋯
+          </button>
+        )}
         <button
           onClick={startCall}
           disabled={!canMessage}
           aria-label="Video call"
           className="flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
           style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
-          title={canMessage ? "Start a video meeting" : "Meetings need an accepted request"}
+          title={canMessage ? "Start a video meeting" : "Meetings aren't available here"}
         >
           <VideoIcon />
           <span className="hidden sm:inline">Video call</span>
         </button>
       </header>
+
+      {safetyOpen && partnerId && (
+        <div
+          className="max-h-[60vh] overflow-y-auto border-b px-3 py-3 sm:px-6"
+          style={{ borderColor: "var(--border-card)", backgroundColor: "var(--bg-card)" }}
+        >
+          <UserSafetyActions
+            key={partnerId}
+            userId={partnerId}
+            name={partnerName}
+            onChange={() => void refreshInfo()}
+          />
+        </div>
+      )}
 
       {notesOpen && (
         <NotesPanel
@@ -854,7 +898,7 @@ function Thread({
       >
         {info && !canMessage ? (
           <p className="text-center text-sm" style={{ color: "var(--text-muted)" }}>
-            This connection is no longer active, so new messages are disabled.
+            New messages are disabled for this conversation.
           </p>
         ) : (
           <form

@@ -301,6 +301,13 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 - **Membership changes.** Joining, leaving and removal each write a grey `system` line in the thread, so the roster and the history stay in step. **Leave group** is open to anyone; **Remove** is shown to the group's creator only, and never for themselves
 - **Revocation is one step.** Leaving or being removed deletes the membership row, which revokes reading, sending, realtime delivery and video tokens at once. The removed student's open tab notices within 30 seconds (roster poll) or on their next action
 
+### ✅ Block and Report (`/partners/profile/[goalId]`, `/messages`, `/blocked`, `/admin/reports`) — US-30
+
+- Block or unblock from a partner's profile or a conversation; a block stops requests, messages and one-to-one meetings
+- Blocked users list with unblock and report
+- Report with a reason and optional description; repeat reports update the open one
+- Only administrators can read reports
+
 ### ✅ Session Reminders (`/sessions`, `/groups/[id]`, `/notifications`) — US-29
 
 - **Automatic reminders.** A scheduler runs `dispatch_session_reminders()` every 5 minutes. Each participant of an upcoming session gets their _own_ reminder notification, once their own lead time is reached — partner sessions (US-18) and group study sessions alike
@@ -375,4 +382,4 @@ Previously had no CSS-variable theming; rebuilt from scratch:
 
 ---
 
-_Last updated: 2026-12-06 (Sprint 5: US-09, US-10, US-26, US-27, US-14, US-18, US-19, US-20, US-21, US-28, US-29)._
+_Last updated: 2026-12-06 (Sprint 5: US-09, US-10, US-26, US-27, US-14, US-18, US-19, US-20, US-21, US-28, US-29, US-30)._

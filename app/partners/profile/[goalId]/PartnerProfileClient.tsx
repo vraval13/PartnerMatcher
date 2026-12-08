@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { UserSafetyActions } from "@/app/components/UserSafetyActions";
 import { VerifiedBadge } from "@/app/components/VerifiedBadge";
 
 type Partner = {
   id: string;
+  user_id: string;
   display_name: string | null;
   institution: string | null;
   course_code: string | null;
@@ -49,14 +51,17 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 export default function PartnerProfileClient({
   partner,
   initiallyFavorited,
+  initiallyBlocked = false,
   verifiedDomain = null,
 }: {
   partner: Partner;
   initiallyFavorited: boolean;
+  initiallyBlocked?: boolean;
   verifiedDomain?: string | null;
 }) {
   const [isFavorite, setIsFavorite] = useState(initiallyFavorited);
   const [busy, setBusy] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(initiallyBlocked);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
 
@@ -149,7 +154,7 @@ export default function PartnerProfileClient({
             <button
               type="button"
               onClick={toggleFavorite}
-              disabled={busy}
+              disabled={busy || isBlocked}
               className="rounded-xl px-5 py-2.5 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
               style={
                 isFavorite
@@ -185,6 +190,21 @@ export default function PartnerProfileClient({
               {message}
             </p>
           )}
+
+          {/* US-30 — block / report */}
+          <div className="mt-5 border-t pt-4" style={{ borderColor: "var(--border-card)" }}>
+            <UserSafetyActions
+              userId={partner.user_id}
+              name={partner.display_name || "this student"}
+              initiallyBlocked={initiallyBlocked}
+              onChange={(blocked) => {
+                setIsBlocked(blocked);
+                setMessage("");
+                // Blocking also removes the favorite on the server.
+                if (blocked) setIsFavorite(false);
+              }}
+            />
+          </div>
         </section>
 
         {/* Goal details card */}
