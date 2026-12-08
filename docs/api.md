@@ -424,7 +424,7 @@ Accepted requests with a start and end time create a study session. Earlier acce
 
 Each session in the list also carries US-29 fields: `duration_minutes`, `cancelled_at`, `rescheduled_at`, `can_reschedule`, `can_cancel`, `meeting_path` (`/meet/<request_id>`, `null` once cancelled or over) and `reminder_sent_at` (the caller's own reminder for the session's **current** start time, so a moved session reads as not reminded yet).
 
-Each participant can submit one report. One report sets the session to `awaiting_other`. Two positive reports set it to `completed`, two negative reports set it to `not_completed`, and disagreement sets it to `needs_verification`. Session reads include the caller’s own report and the shared status.
+Each participant can submit one report. One report sets the session to `awaiting_other`. Two positive reports set it to `completed`, two negative reports set it to `not_completed`, and disagreement sets it to `needs_verification`. Session reads include the caller’s own report, the shared status, and `request_id`, which links the session to its meeting, chat, and notes.
 
 For skill or language matching, `POST /api/v1/matches` accepts the optional `include_recurring: true` flag. The response can include `recurring_suggestions`, a map from candidate goal IDs to completed session counts. Both profiles must be active and discoverable, and suggestions are limited to current matches with shared weekly availability and at least two confirmed sessions together for the selected skill or language. If the history query fails, `recurring_unavailable: true` is returned alongside the ordinary matches.
 

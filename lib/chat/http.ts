@@ -44,6 +44,8 @@ export type ConnectionRow = {
   receiver_id: string;
   status: string;
   session_topic: string | null;
+  proposed_start: string | null;
+  proposed_end: string | null;
 };
 
 /**
@@ -58,7 +60,7 @@ export async function loadConnection(
 ): Promise<ConnectionRow | null> {
   const { data, error } = await db
     .from("connections")
-    .select("id,requester_id,receiver_id,status,session_topic")
+    .select("id,requester_id,receiver_id,status,session_topic,proposed_start,proposed_end")
     .eq("id", connectionId)
     .maybeSingle();
   if (error) throw error;

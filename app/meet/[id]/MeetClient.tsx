@@ -21,6 +21,8 @@ export default function MeetClient(props: {
   myName: string;
   partnerName: string;
   sessionTopic: string | null;
+  scheduledStart: string | null;
+  scheduledEnd: string | null;
 }) {
   return <MeetRoom {...props} />;
 }

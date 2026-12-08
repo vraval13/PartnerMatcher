@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  getSessionExperienceStatus,
   outcomeLabels,
   type OutcomeStatus,
   type SessionOutcome,
@@ -49,9 +50,11 @@ function toLocalInput(iso: string) {
 function SessionCard({
   session,
   onSaved,
+  now,
 }: {
   session: StudySession;
   onSaved: (session: StudySession) => void;
+  now: number;
 }) {
   const [answer, setAnswer] = useState<"yes" | "no" | "">("");
   const [busy, setBusy] = useState(false);
@@ -60,7 +63,12 @@ function SessionCard({
   const [start, setStart] = useState(() => toLocalInput(session.proposed_start));
   const [end, setEnd] = useState(() => toLocalInput(session.proposed_end));
   const cancelled = session.cancelled_at !== null;
-  const hasEnded = session.can_report || session.my_outcome !== null;
+  const experienceStatus = getSessionExperienceStatus(
+    session.proposed_start,
+    session.proposed_end,
+    now
+  );
+  const hasEnded = experienceStatus === "ended";
 
   /** US-29 AC 3 — move the session; the partner is notified by the database. */
   async function move(event: FormEvent<HTMLFormElement>) {
@@ -146,9 +154,11 @@ function SessionCard({
 
   const label = cancelled
     ? "Cancelled"
-    : session.outcome_status === "unreported" && !hasEnded
+    : experienceStatus === "scheduled"
       ? "Scheduled"
-      : outcomeLabels[session.outcome_status];
+      : experienceStatus === "active"
+        ? "In progress"
+        : outcomeLabels[session.outcome_status];
 
   return (
     <article
@@ -166,21 +176,37 @@ function SessionCard({
         </p>
       </div>
       <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>
-        With {session.partner_name || "your study partner"} ·{" "}
+        Participants: You and {session.partner_name || "your study partner"}
+      </p>
+      <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>
         {formatTime(session.proposed_start, session.proposed_end)} · {session.duration_minutes} min
       </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {!cancelled && session.meeting_path && (
+          <Link
+            href={`${session.meeting_path}?start=1`}
+            className={buttonClass}
+            style={experienceStatus === "active" ? confirmStyle : panelStyle}
+          >
+            {experienceStatus === "active" ? "Join active session" : "Open meeting room"}
+          </Link>
+        )}
+        <Link href={`/messages?c=${session.request_id}`} className={buttonClass} style={panelStyle}>
+          Open chat
+        </Link>
+        {experienceStatus === "ended" && (
+          <Link
+            href={`/messages?c=${session.request_id}&notes=1`}
+            className={buttonClass}
+            style={panelStyle}
+          >
+            View session notes
+          </Link>
+        )}
+      </div>
       {/* US-29 AC 1/AC 2 — the reminder and the way into the meeting. */}
       {!cancelled && !hasEnded && (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          {session.meeting_path && (
-            <Link
-              href={session.meeting_path}
-              className="font-semibold underline"
-              style={{ color: "var(--brand)" }}
-            >
-              Join the meeting
-            </Link>
-          )}
           <span style={{ color: "var(--text-muted)" }}>
             {session.reminder_sent_at
               ? `Reminder sent ${formatStamp(session.reminder_sent_at)}.`
@@ -356,6 +382,7 @@ export default function SessionsClient() {
   const [page, setPage] = useState<SessionPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -368,6 +395,11 @@ export default function SessionsClient() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   async function refresh(cursor?: string | null) {
@@ -422,6 +454,7 @@ export default function SessionsClient() {
         <SessionCard
           key={session.id}
           session={session}
+          now={now}
           onSaved={(updated) => {
             setPage(
               (current) =>
