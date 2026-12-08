@@ -251,6 +251,13 @@ export default function MessagesClient({
             <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
               Chat with partners whose request was accepted.
             </p>
+            <Link
+              href="/messages/report-updates"
+              className="mt-4 block rounded-xl border px-3 py-2 text-sm font-semibold hover:underline"
+              style={{ borderColor: "var(--border-row)", color: "var(--brand-strong)" }}
+            >
+              Report updates
+            </Link>
             <input
               type="search"
               value={filter}

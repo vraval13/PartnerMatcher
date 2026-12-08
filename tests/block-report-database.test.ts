@@ -96,6 +96,7 @@ async function setup() {
       values ('${accepted}', '${bob}', 'something rude');
   `);
   await db.exec(readFileSync("supabase/migrations/20261208000000_us30_block_report.sql", "utf8"));
+  await db.exec(readFileSync("supabase/migrations/20261208100103_us30_report_updates.sql", "utf8"));
   await db.exec(`insert into public.app_admins(user_id) values ('${admin}')`);
   return db;
 }
@@ -205,7 +206,7 @@ test("US-30: reports are deduplicated and private", async () => {
     // Reporting is separate from blocking.
     assert.equal((await rows(db, "select * from public.user_blocks")).length, 0);
 
-    // Students, including the reporter, cannot read reports or grant themselves access.
+    // Students, including the reporter, cannot read private report details or grant access.
     for (const user of [alice, bob]) {
       await as(db, user);
       await assert.rejects(rows(db, "select * from public.user_reports"), /permission denied/);
@@ -230,6 +231,65 @@ test("US-30: reports are deduplicated and private", async () => {
     await db.query("select public.admin_resolve_report($1, 'reviewed')", [first.report_id]);
     await as(db, alice);
     assert.equal((await submit("safety", null)).duplicate, false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("US-30: only the reporter sees the outcome after an admin resolves a report", async () => {
+  const db = await setup();
+  const outcomes = () =>
+    rows(db, "select id, reason, status, created_at, reviewed_at from public.user_reports");
+  const submit = async (reason: string) => {
+    const { rows: submitted } = await db.query<{ report: { report_id: string } }>(
+      "select public.submit_user_report($1, $2, 'Reporter-only evidence') as report",
+      [bob, reason]
+    );
+    return submitted[0].report.report_id;
+  };
+  try {
+    await as(db, alice);
+    const reviewedId = await submit("spam");
+    assert.deepEqual(await outcomes(), []);
+    await assert.rejects(
+      db.query("select public.admin_resolve_report($1, 'reviewed')", [reviewedId]),
+      /NOT_ADMIN/
+    );
+
+    await as(db, admin);
+    await db.query("select public.admin_resolve_report($1, 'reviewed')", [reviewedId]);
+
+    await as(db, alice);
+    const reviewed = await outcomes();
+    assert.equal(reviewed.length, 1);
+    assert.equal(reviewed[0].id, reviewedId);
+    assert.equal(reviewed[0].reason, "spam");
+    assert.equal(reviewed[0].status, "reviewed");
+    assert.ok(reviewed[0].reviewed_at);
+    await assert.rejects(
+      rows(db, "select description, evidence, reviewed_by from public.user_reports"),
+      /permission denied/
+    );
+    await assert.rejects(
+      db.query("update public.user_reports set status = 'dismissed' where id = $1", [reviewedId]),
+      /permission denied/
+    );
+    const dismissedId = await submit("other");
+    assert.deepEqual(await outcomes(), reviewed);
+
+    await as(db, admin);
+    await db.query("select public.admin_resolve_report($1, 'dismissed')", [dismissedId]);
+    assert.deepEqual(await outcomes(), []);
+
+    await as(db, alice);
+    const resolved = await outcomes();
+    assert.equal(resolved.length, 2);
+    assert.equal(resolved.find(({ id }) => id === dismissedId)?.status, "dismissed");
+
+    await as(db, bob);
+    assert.deepEqual(await outcomes(), []);
+    await db.exec("reset role; set role anon");
+    await assert.rejects(outcomes(), /permission denied/);
   } finally {
     await db.close();
   }

@@ -66,30 +66,62 @@ export default function BlockedUsersClient() {
         )}
 
         <ul className="space-y-3">
-          {users?.map((user) => (
-            <li
-              key={user.user_id}
-              className="rounded-2xl border p-5"
-              style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
-            >
-              <p className="font-semibold" style={{ color: "var(--text-heading)" }}>
-                {user.display_name || "A student"}
-              </p>
-              <p className="mb-3 text-xs" style={{ color: "var(--text-muted)" }}>
-                Blocked on {new Date(user.blocked_at).toLocaleDateString()}
-              </p>
-              <UserSafetyActions
-                userId={user.user_id}
-                name={user.display_name || "this student"}
-                initiallyBlocked
-                onChange={(blocked, message) => {
-                  if (blocked) return;
-                  setUsers((list) => list?.filter((u) => u.user_id !== user.user_id) ?? null);
-                  setNotice(message);
-                }}
-              />
-            </li>
-          ))}
+          {users?.map((user) => {
+            const name = user.profile?.full_name?.trim() || user.display_name?.trim();
+            const initials = name
+              ?.split(/\s+/)
+              .slice(0, 2)
+              .map((word) => Array.from(word)[0])
+              .join("")
+              .toUpperCase();
+            const details = [user.profile?.university?.trim(), user.profile?.major?.trim()]
+              .filter(Boolean)
+              .join(" · ");
+
+            return (
+              <li
+                key={user.user_id}
+                className="rounded-2xl border p-5"
+                style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-card)" }}
+              >
+                <div className="mb-4 flex items-center gap-3">
+                  <div
+                    aria-hidden="true"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-full text-sm font-bold"
+                    style={{
+                      backgroundColor: "var(--brand-soft-bg)",
+                      color: "var(--brand-strong)",
+                    }}
+                  >
+                    {initials || "?"}
+                  </div>
+                  <div className="min-w-0 break-words">
+                    <h2 className="font-semibold" style={{ color: "var(--text-heading)" }}>
+                      {name || "A student"}
+                    </h2>
+                    {details && (
+                      <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+                        {details}
+                      </p>
+                    )}
+                    <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                      Blocked on {new Date(user.blocked_at).toLocaleDateString()}
+                    </p>
+                  </div>
+                </div>
+                <UserSafetyActions
+                  userId={user.user_id}
+                  name={name || "this student"}
+                  initiallyBlocked
+                  onChange={(blocked, message) => {
+                    if (blocked) return;
+                    setUsers((list) => list?.filter((u) => u.user_id !== user.user_id) ?? null);
+                    setNotice(message);
+                  }}
+                />
+              </li>
+            );
+          })}
         </ul>
       </div>
     </div>

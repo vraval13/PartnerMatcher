@@ -70,7 +70,26 @@ export async function listBlockedUsers(db: SupabaseClient): Promise<Response> {
     if (!(await userId(db))) return reply({ error: "Sign in to view blocked users." }, 401);
     const { data, error } = await db.rpc("list_blocked_users");
     if (error) throw error;
-    return reply({ blocked: (data ?? []) as BlockedUser[] });
+    const blocked = (data ?? []) as BlockedUser[];
+    if (!blocked.length) return reply({ blocked });
+
+    // Use the same signed-in client so the profile lookup respects existing access rules.
+    const { data: profiles } = await db
+      .from("profiles")
+      .select("user_id,full_name,university,major")
+      .in(
+        "user_id",
+        blocked.map((user) => user.user_id)
+      );
+    const profilesByUser = new Map(
+      (profiles ?? []).map(({ user_id, full_name, university, major }) => [
+        user_id,
+        { full_name, university, major },
+      ])
+    );
+    return reply({
+      blocked: blocked.map((user) => ({ ...user, profile: profilesByUser.get(user.user_id) })),
+    });
   } catch (error) {
     return failure(error, fallback);
   }

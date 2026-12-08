@@ -13,7 +13,16 @@ export type ReportReason = (typeof REPORT_REASONS)[number]["value"];
 
 export const MAX_REPORT_DESCRIPTION = 1000;
 
-export type BlockedUser = { user_id: string; display_name: string | null; blocked_at: string };
+export type BlockedUser = {
+  user_id: string;
+  display_name: string | null;
+  blocked_at: string;
+  profile?: {
+    full_name: string | null;
+    university: string | null;
+    major: string | null;
+  };
+};
 
 export type AdminReport = {
   id: string;
