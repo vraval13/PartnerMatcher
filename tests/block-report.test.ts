@@ -120,10 +120,33 @@ test("BR1: unblocking deletes only the caller's row; 404 when not blocked", asyn
   );
 });
 
-test("BR1: the blocked list is returned", async () => {
+test("BR1: the blocked list adds profile fields readable by the signed-in student", async () => {
+  const calls: Call[] = [];
   const row = { user_id: other, display_name: "Sam", blocked_at: "2026-12-07T10:00:00Z" };
-  const response = await listBlockedUsers(db(() => [row]));
-  assert.deepEqual((await response.json()).blocked, [row]);
+  const profile = { full_name: "Sam Lee", university: "NYU", major: "Computer Science" };
+  const response = await listBlockedUsers(
+    db(
+      ({ name }) =>
+        name === "list_blocked_users"
+          ? [row]
+          : [{ ...profile, user_id: other, email: "private@example.edu" }],
+      { calls }
+    )
+  );
+  assert.equal(calls[1].name, "profiles");
+  assert.equal(calls[1].url.searchParams.get("user_id"), `in.(${other})`);
+  assert.deepEqual((await response.json()).blocked, [{ ...row, profile }]);
+});
+
+test("BR1: the blocked list still works when the profile is unavailable", async () => {
+  const row = { user_id: other, display_name: "Sam", blocked_at: "2026-12-07T10:00:00Z" };
+  for (const unavailable of [[], fail("42501", "permission denied", 403)]) {
+    const response = await listBlockedUsers(
+      db(({ name }) => (name === "list_blocked_users" ? [row] : unavailable))
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).blocked, [row]);
+  }
 });
 
 test("BR2: a repeated block or report is acknowledged without a new record", async () => {
