@@ -350,6 +350,16 @@ export async function sendConnectionRequest(
       .maybeSingle();
 
     if (insertErr) {
+      // US-30: the database refuses requests between blocked students.
+      if (insertErr.message === "INTERACTION_BLOCKED") {
+        return reply(
+          {
+            error: "You can't send a request to this student.",
+            code: "INTERACTION_UNAVAILABLE",
+          },
+          403
+        );
+      }
       // Race guard: two concurrent identical submissions could both pass the
       // SELECT-based check above before either INSERT commits. The partial
       // unique index idx_connections_unique_pending_session

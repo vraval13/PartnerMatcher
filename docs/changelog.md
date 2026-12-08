@@ -5,6 +5,27 @@ Format: `[version] — YYYY-MM-DD` · `Added` · `Changed` · `Fixed` · `Remove
 
 ---
 
+## [Unreleased] — 2026-12-07 (Sprint 5 · US-30 Block and Report)
+
+### Added
+
+- **US-30 — Block and report a user.** The two are independent: blocking restricts interaction immediately, reporting creates a record for an administrator.
+  - Migration `20261208000000_us30_block_report.sql` adds `user_blocks`, `user_reports`, `app_admins`, the RPCs behind them, and restrictive RLS policies and a connections trigger that enforce a block in the database.
+  - While a block exists, neither student can send the other a connection request, message, session note or favorite, and one-to-one meetings are closed. The blocked student no longer sees the blocker's goals.
+  - Blocking closes pending requests, cancels upcoming sessions between the two (with a neutral notification) and removes favorites. Unblocking restores the normal rules; cancelled sessions and closed requests are not restored.
+  - A report has a reason and an optional description, and attaches the 20 most recent chat messages between the two. A second report while one is open updates it instead of creating a duplicate.
+  - Reports are readable only by administrators, through `admin_list_reports()`.
+  - API: `GET|POST /api/v1/blocks`, `DELETE /api/v1/blocks/[userId]`, `POST /api/v1/reports`, `GET /api/v1/admin/reports`, `PATCH /api/v1/admin/reports/[id]`.
+  - UI: Block / Report on the partner profile and in a conversation's header, a `/blocked` list (linked from Profile) and an `/admin/reports` review page.
+  - Tests: `tests/block-report.test.ts` and `tests/block-report-database.test.ts`.
+
+### Known limits
+
+- In a shared study group, only the blocked student's messages are hidden from the blocker; group meetings are unaffected.
+- A video token issued before the block stays valid until it expires (up to 2 hours).
+
+---
+
 ## [0.15.0] — 2026-12-06 (Sprint 5 · US-29 Session Reminders)
 
 ### Added

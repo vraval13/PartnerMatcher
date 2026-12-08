@@ -221,6 +221,8 @@ PartnerMatcher/
 | `/notifications`             | US-19 — connection activity feed with All / Unread filter and "Mark all as read"; US-29 reminder settings (`#reminders`)                    |
 | `/groups`                    | US-21 — start or join a small study group (3–5 students) for a compatible goal; US-28 unread badges                                         |
 | `/groups/[id]`               | US-28 — group chat (members only): real-time thread, roster, leave / remove a member; US-29 schedule / move / cancel a group session        |
+| `/blocked`                   | US-30 — blocked users, with unblock and report                                                                                              |
+| `/admin/reports`             | US-30 — report review (administrators only)                                                                                                 |
 | `/groups/[id]/meet`          | US-28 — group video meeting (members only) — one LiveKit room per study group                                                               |
 | `/messages`                  | US-26 — one-to-one real-time chat with accepted partners; US-27 ✨ Notes drawer                                                             |
 | `/meet/[id]`                 | US-26 — LiveKit video meeting with a partner — device check, grid view, screen share                                                        |
@@ -325,6 +327,7 @@ All 19 files live in `supabase/migrations/` and must be applied **in filename or
 | `20261201000000_us20_student_verification.sql`                   | **5 · US-20**    | pending    | Adds `student_verifications` (read-own RLS, no client writes), `verified_students()` and `confirm_student_verification()` (service role only)                                                                                                                                                                                                                                                                                                                |
 | `20261206000000_us28_group_chat_video.sql`                       | **5 · US-28**    | pending    | Adds `group_messages` + `group_reads` with member-only RLS via `is_study_group_member()`, join/leave/remove system notices, `leave_study_group()` / `remove_study_group_member()` / `list_study_group_chats()` RPCs, and Realtime publication entries for the two new tables                                                                                                                                                                                 |
 | `20261207000000_us29_session_reminders.sql`                      | **5 · US-29**    | pending    | Adds `notification_preferences` (own-row RLS; no row = reminders on, 60 min), `study_group_meetings` (members read, RPCs write), `session_reminders` (the dispatcher's claim log) and `study_sessions.cancelled_at` / `cancelled_by` / `rescheduled_at`; the private `reminder_private` schema; `dispatch_session_reminders()` (service role only) plus the reschedule / cancel / schedule RPCs; re-creates `record_outcome()` to refuse a cancelled session |
+| `20261208000000_us30_block_report.sql`                           | **5 · US-30**    | pending    | Adds `user_blocks`, `user_reports`, `app_admins`, the block and report RPCs, and the policies and trigger that enforce a block                                                                                                                                                                                                                                                                                                                               |
 
 † Applied by a teammate or not yet recorded here — check **Supabase → Database → Migrations** (or `supabase migration list`) before running it. Never replay a migration that is already applied.
 
@@ -708,6 +711,11 @@ For skill / language practice goals, partners you have practiced with successful
 | PATCH      | `/api/v1/groups/[id]/meetings/[id]`       | US-29 | Move a group session (host or owner)           |
 | DELETE     | `/api/v1/groups/[id]/meetings/[id]`       | US-29 | Cancel a group session (host or owner)         |
 | GET / POST | `/api/v1/cron/session-reminders`          | US-29 | Scheduler only — Bearer `CRON_SECRET`          |
+| GET / POST | `/api/v1/blocks`                          | US-30 | Blocked list / block a user                    |
+| DELETE     | `/api/v1/blocks/[userId]`                 | US-30 | Unblock                                        |
+| POST       | `/api/v1/reports`                         | US-30 | Report a user                                  |
+| GET        | `/api/v1/admin/reports`                   | US-30 | Administrators: list reports                   |
+| PATCH      | `/api/v1/admin/reports/[id]`              | US-30 | Administrators: review or dismiss              |
 
 `POST /api/v1/matches` also gained `include_recurring` (US-14) and returns `verified_students` (US-20). Creating and joining a group (US-21) still use Supabase RPCs (`create_study_group`, `join_study_group`) instead of a route handler. Full request/response details: [docs/api.md](docs/api.md).
 

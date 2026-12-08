@@ -13,6 +13,7 @@ import { MatchingInformationError } from "./information";
 import { createRateLimiter, postgrestQuote, sanitizeTags, type TagSource } from "./topic-tags";
 import { generateTopicTags, type TopicTagger } from "./topic-tagger";
 import { fetchVerifiedStudents } from "@/lib/verification/http";
+import { blockedUserIds } from "../safety/blocks";
 
 export type DBGoal = Omit<Goal, "availability"> & { matching_availability: Slot[] };
 export const matchingGoalSelection =
@@ -209,7 +210,14 @@ export async function findMatches(db: SupabaseClient, request: Request, now = ne
         422
       );
     const candidateGoals = (data as DBGoal[]).map(goal);
-    const matches = rankCandidates(query, candidateGoals, now);
+    let matches = rankCandidates(query, candidateGoals, now);
+    // US-30: students you blocked are not suggested. (Students who blocked you
+    // are already hidden by row-level security.)
+    if (matches.length) {
+      const blocked = await blockedUserIds(db, id);
+      const hidden = new Set(candidateGoals.filter((c) => blocked.has(c.user_id)).map((c) => c.id));
+      matches = matches.filter((match) => !hidden.has(match.candidate_goal_id));
+    }
     let recurringSuggestions: Record<string, number> | undefined;
     let recurringUnavailable: boolean | undefined;
     if (practice && body.include_recurring === true && matches.length) {

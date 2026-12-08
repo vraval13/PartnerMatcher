@@ -203,6 +203,13 @@ Feature migrations live in `supabase/migrations/` and are applied in filename or
 8. `20261201000000_us20_student_verification.sql` — US-20
 9. `20261206000000_us28_group_chat_video.sql` — US-28 (group chat and group video; also adds `group_messages` and `group_reads` to the `supabase_realtime` publication)
 10. `20261207000000_us29_session_reminders.sql` — US-29 (preferences, group meetings, the reminder log and `dispatch_session_reminders()`; needs US-18, US-19 and US-28 already applied)
+11. `20261208000000_us30_block_report.sql` — US-30 (block and report; needs partner chat, session notes, favorites and US-29 already applied)
+
+To make someone a report reviewer (US-30), run this in the SQL editor with their user id from Authentication → Users:
+
+```sql
+insert into public.app_admins (user_id) values ('<user-uuid>');
+```
 
 After applying them, make sure **Realtime** is enabled for the project (chat, read receipts, typing, group chat), and set up the reminder scheduler (see above) — US-29 is the one feature that does nothing until something calls it on a schedule.
 

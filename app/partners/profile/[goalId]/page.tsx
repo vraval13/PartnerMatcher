@@ -42,6 +42,13 @@ export default async function PartnerProfilePage({
     .eq("favorite_user_id", goal.user_id)
     .maybeSingle();
 
+  const { data: block } = await db
+    .from("user_blocks")
+    .select("blocked_id")
+    .eq("blocker_id", user.id)
+    .eq("blocked_id", goal.user_id)
+    .maybeSingle();
+
   // US-20 — show the verified student badge (empty map if the feature isn't set up).
   const verified = await fetchVerifiedStudents(db, [goal.user_id]);
 
@@ -50,6 +57,7 @@ export default async function PartnerProfilePage({
       <PartnerProfileClient
         partner={goal}
         initiallyFavorited={Boolean(favorite)}
+        initiallyBlocked={Boolean(block)}
         verifiedDomain={verified.get(goal.user_id) ?? null}
       />
     </PageLayout>

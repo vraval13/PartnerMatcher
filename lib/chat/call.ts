@@ -18,6 +18,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AccessToken } from "livekit-server-sdk";
 import { createRateLimiter } from "../matching/topic-tags";
+import { connectionIsOpen } from "../safety/blocks";
 import { authUser, displayNames, loadConnection, reply } from "./http";
 import { callRoomName, type CallJoinInfo } from "./shared";
 
@@ -101,6 +102,11 @@ export async function createCallToken(
       return reply(
         { error: "You can meet only partners whose request was accepted.", code: "CHAT_CLOSED" },
         409
+      );
+    if (!(await connectionIsOpen(db, connectionId)))
+      return reply(
+        { error: "This meeting isn't available.", code: "INTERACTION_UNAVAILABLE" },
+        403
       );
     if (!config)
       return reply(

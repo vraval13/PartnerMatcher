@@ -671,6 +671,16 @@ export function ProfileClient({
                 </Link>
               </section>
 
+              {/* US-30 — safety */}
+              <Link
+                href="/blocked"
+                className="inline-flex items-center gap-2 text-sm font-semibold transition hover:opacity-80"
+                style={{ color: "var(--brand)" }}
+              >
+                Manage blocked users
+                <span>→</span>
+              </Link>
+
               {/* Messages */}
               {error && (
                 <p

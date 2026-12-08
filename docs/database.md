@@ -402,6 +402,16 @@ RLS: a student may select **their own** rows (that is what `reminder_sent_at` in
 
 ---
 
+### Block and report (Sprint 5 · US-30)
+
+| Table          | Purpose                                                                                           | Client access                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `user_blocks`  | `(blocker_id, blocked_id)` pairs                                                                  | Blocker reads and deletes own rows; insert only via `block_user()` |
+| `user_reports` | Reason, description, chat evidence, review status; one open report per reporter and reported user | None; RPCs only                                                    |
+| `app_admins`   | Users who may review reports                                                                      | None; edited by SQL                                                |
+
+RPCs: `block_user`, `list_blocked_users`, `connection_is_open`, `submit_user_report`, `is_app_admin`, `admin_list_reports`, `admin_resolve_report`. A block is enforced by restrictive policies on `connection_messages`, `session_notes`, `favorite_partners`, `matching_goals` and `group_messages`, and by a trigger on `connections`.
+
 ### US-29 functions
 
 Everything in the `reminder_private` schema is revoked from `public`, `anon` and `authenticated`: the schema itself holds `when_text()` (the "Monday, Dec 7 at 3:00 PM · 60 min" phrase, rendered in the **reader's own** `profiles.timezone`), `goal_label()` (the same group label the `/groups` UI shows), `display_name()`, `notify()`, `announce_group_meeting()` and `load_meeting()`.
