@@ -195,10 +195,39 @@ function SessionCard({
           </Link>
         </div>
       )}
+      {/* US-31 — add to calendar. Available for upcoming and past non-cancelled sessions. */}
+      {!cancelled && (
+        <div className="mt-3">
+          <a
+            href={`/api/v1/sessions/${session.id}/calendar`}
+            download={`session-${session.id}.ics`}
+            className="inline-flex items-center gap-1.5 text-sm underline"
+            style={{ color: "var(--text-muted)" }}
+            aria-label="Download calendar event (.ics)"
+          >
+            📅 Add to calendar
+          </a>
+        </div>
+      )}
       {cancelled && (
         <p className="mt-3 text-sm" style={{ color: "var(--text-muted)" }}>
           Cancelled {formatStamp(session.cancelled_at!)} · no reminders will be sent.
         </p>
+      )}
+      {/* US-31 AC 3 — even after cancellation, the student can download a
+          CANCELLED event so their calendar app knows to remove or grey it. */}
+      {cancelled && (
+        <div className="mt-2">
+          <a
+            href={`/api/v1/sessions/${session.id}/calendar`}
+            download={`session-${session.id}.ics`}
+            className="inline-flex items-center gap-1.5 text-sm underline"
+            style={{ color: "var(--text-muted)" }}
+            aria-label="Download cancelled calendar event (.ics)"
+          >
+            📅 Update calendar event
+          </a>
+        </div>
       )}
       {session.rescheduled_at && !cancelled && (
         <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
