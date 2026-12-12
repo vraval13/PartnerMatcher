@@ -1,8 +1,24 @@
 # PartnerMatcher
 
+**Group Number:** I2-9
+
+**Members:**
+- Vyom Raval
+- Kai Wu
+- Bavan Baskar
+- Zhaorui Zeng
+
+**Project Name:** PartnerMatcher
+
+**Course:** Software Engineering I
+
+**Section:** I2
+
 > Connect students with compatible study partners based on courses, goals, availability, and learning style.
 
 PartnerMatcher is a full-stack web application built for NYU Software Engineering I. It matches university students with ideal study partners, helping them form meaningful learning relationships rather than random study groups.
+
+**Live deployment:** [partnermatcher.vercel.app](https://partnermatcher.vercel.app)
 
 ---
 
@@ -48,6 +64,15 @@ Every feature degrades cleanly when its optional keys are missing: AI features f
 > - With Gmail SMTP, `SMTP_PASS` is a 16-character Google **App Password** (2-Step Verification required), never the account password, and `SMTP_FROM` must use the same Gmail address as `SMTP_USER`
 > - OAuth providers and email confirmation are configured in Supabase Authentication, not by a frontend flag
 > - `docs/sql/` is gitignored — it contains the full schema with sensitive structure
+
+---
+
+## AI-Use Disclosure
+
+This project uses AI in two distinct ways:
+
+1. **Building the project.** The team independently designed, developed, and implemented the project. All code was written and maintained by team members. Claude Code was used as an AI-assisted tool to review code, suggest improvements, assist with debugging, and support testing. The team evaluated and validated all suggestions, and all code was reviewed and tested by team members before being merged through the standard PR and CI process. No AI-generated code was directly adopted or merged without human review and approval.
+2. **A feature of the product itself.** PartnerMatcher integrates **Google Gemini** (`@google/genai`) as a shipped, user-facing feature — not a build tool. Gemini powers AI topic tags and Smart Connect message drafting (US-26), the Study Buddy agent and AI meeting notes (US-27). These features are documented in [docs/features.md](docs/features.md), degrade gracefully (keyword/template fallback) when `GEMINI_API_KEY` is unset, and never act (e.g. send a request or message) without explicit user approval.
 
 ---
 
