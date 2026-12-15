@@ -27,75 +27,96 @@ PartnerMatcher is a full-stack web application built for NYU Software Engineerin
 
 ### Prerequisites
 
-- Node.js ≥ 20
-- Bun ≥ 1.0 (package manager — project uses `bun.lock`)
+- Git
+- Node.js 20 or newer, with npm (Bun 1.0 or newer also works)
+- A Supabase project of your own (the free tier is enough)
 
-### Install and run
+Gemini, LiveKit and SMTP keys are optional.
+
+### 1. Clone the release and install
 
 ```bash
-bun install
-cp .env.example .env.local
-bun run dev        # http://localhost:3000
-bun run build      # production build
-bun run lint       # ESLint
-bunx prettier --check .   # format check
+git clone https://github.com/vraval13/PartnerMatcher.git
+cd PartnerMatcher
+git checkout v1.0-final
+npm ci
 ```
 
-Configure the team's Supabase URL and publishable key in `.env.local`, then open http://localhost:3000.
+### 2. Create the environment file
 
-### Demo accounts
+```bash
+cp .env.example .env.local
+```
 
-`scripts/seed-demo-data.mjs` seeds 9 `@partnermatcher.demo` accounts with goals, availability, connections, and favorites, for demoing or recording without creating real data by hand:
+In your Supabase project, copy the project URL, publishable key and service role key into `.env.local`:
+
+```
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+```
+
+Leave the optional values empty if you do not have them.
+
+### 3. Create the database
+
+Use a new, empty Supabase project. Either run every file in `supabase/migrations/` in filename order in the Supabase SQL Editor, or use the Supabase CLI:
+
+```bash
+npx supabase login
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push
+```
+
+### 4. Load the demo data
 
 ```bash
 node scripts/seed-demo-data.mjs
 ```
 
-Safe to re-run — it deletes any existing `@partnermatcher.demo` accounts first, then recreates all of them. Password for every account below: **`Demo1234!`**
+This creates nine `@partnermatcher.demo` accounts with goals, availability, connection requests and favorites. The shared password is the `PASSWORD` constant near the top of the script. Run it only against a test project: it deletes and recreates all `@partnermatcher.demo` accounts.
 
-| Email                        | Name           | Role in the seed data                                                                  |
-| ---------------------------- | -------------- | -------------------------------------------------------------------------------------- |
-| `jordan@partnermatcher.demo` | Jordan Rivera  | Presenter account — goals, requests, sessions, and favorites all revolve around Jordan |
-| `avery@partnermatcher.demo`  | Avery Chen     | Matches Jordan's course goal                                                           |
-| `sofia@partnermatcher.demo`  | Sofia Martinez | Jordan's accepted connection — used for chat, video, and study sessions                |
-| `marcus@partnermatcher.demo` | Marcus Johnson | Exam-prep match with an urgency-boosted score                                          |
-| `priya@partnermatcher.demo`  | Priya Nair     | Chicago timezone, skill-practice goal — demonstrates timezone handling                 |
-| `daniel@partnermatcher.demo` | Daniel Okafor  | Rejected connection request                                                            |
-| `emma@partnermatcher.demo`   | Emma Rodriguez | Matching paused (US-16) — hidden from new searches until resumed                       |
-| `liam@partnermatcher.demo`   | Liam O'Brien   | Private/unlisted goal — hidden from match results                                      |
-| `zara@partnermatcher.demo`   | Zara Ahmed     | Pending connection request                                                             |
+Sign in as `jordan@partnermatcher.demo`, the presenter account.
 
-For the Sprint 6 stories (US-28–US-32: group chat/video, reminders, block/report, calendar, session experience), the seed script does not create groups, blocks, or reports — add those live, and give one account an admin row to reach `/admin/reports`:
+The script does not create study groups, blocks or reports; create those in the app. To open `/admin/reports`, run this in the SQL Editor:
 
 ```sql
 insert into public.app_admins (user_id)
 select id from auth.users where email = 'priya@partnermatcher.demo';
 ```
 
+### 5. Start the app
+
+```bash
+npm run dev
+```
+
+Open http://localhost:3000.
+
 ### Environment variables
 
-| Variable                                                                            | Required?                  | Enables                                                                                     |
-| ----------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`                 | Yes                        | Everything (browser-safe)                                                                   |
-| `SUPABASE_SERVICE_ROLE_KEY`                                                         | For US-20                  | Dev-only register route and student-verification writes (server only)                       |
-| `GEMINI_API_KEY` / `GEMINI_MODEL`                                                   | Optional                   | US-26 AI topic tags, Smart Connect, goal-from-sentence; US-27 Study Buddy and session notes |
-| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`                            | Optional                   | US-26 video meetings (`/meet/[id]`)                                                         |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Required in production     | US-20 verification emails (e.g. Gmail `smtp.gmail.com:465` with an App Password)            |
-| `APP_URL`                                                                           | Required for US-20 in prod | Base URL used in the emailed verification link                                              |
-| `CRON_SECRET`                                                                       | Required for US-29         | The Bearer token `/api/v1/cron/session-reminders` requires before it dispatches reminders   |
+| Variable                                                                       | Required?                               | Enables                                             |
+| ------------------------------------------------------------------------------ | --------------------------------------- | --------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`             | Yes                                     | The whole app                                       |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                    | For seeding, verification and reminders | Server-only writes                                  |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`                                               | Optional                                | AI topic tags, drafting, Study Buddy, meeting notes |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`                         | Optional                                | Video meetings                                      |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE` | Required in production                  | Verification e-mail                                 |
+| `APP_URL`                                                                      | Required in production                  | Base URL in the verification link                   |
+| `CRON_SECRET`                                                                  | For reminders                           | Protects the reminder cron route                    |
 
-Every feature degrades cleanly when its optional keys are missing: AI features fall back to keyword/template output, calls return `503 CALL_UNAVAILABLE`, and in development the verification link is printed to the `next dev` terminal instead of being emailed. Without `CRON_SECRET` the reminder route answers `503 CRON_NOT_CONFIGURED` and never builds a service-role client, so reminders simply don't fire — scheduling, moving and cancelling sessions all keep working.
+Without the optional keys the app still runs: AI features use keyword or template output, video calls return `503 CALL_UNAVAILABLE`, and in development the verification link is printed in the terminal.
 
-> **Security rules:**
->
-> - Never commit `.env.local` or any `.env*` file
-> - Never place `SUPABASE_SERVICE_ROLE_KEY` in a `NEXT_PUBLIC_` variable
-> - `GEMINI_API_KEY`, `LIVEKIT_*`, `SMTP_*`, `APP_URL` and `CRON_SECRET` are server-only — never place them in a `NEXT_PUBLIC_` variable. The browser only ever receives a short-lived LiveKit room token
-> - With Gmail SMTP, `SMTP_PASS` is a 16-character Google **App Password** (2-Step Verification required), never the account password, and `SMTP_FROM` must use the same Gmail address as `SMTP_USER`
-> - OAuth providers and email confirmation are configured in Supabase Authentication, not by a frontend flag
-> - `docs/sql/` is gitignored — it contains the full schema with sensitive structure
+### Security rules
 
----
+- Never commit `.env.local` or any file with real keys.
+- Never put `SUPABASE_SERVICE_ROLE_KEY` or another server secret in a `NEXT_PUBLIC_` variable.
+- OAuth providers and e-mail confirmation are configured in Supabase Authentication.
+
+## Project links
+
+- Live app: https://partnermatcher.vercel.app
+- Final presentation slides: https://docs.google.com/presentation/d/1zfNq1BD0dUZs4WWCE0aiiSJqPSgq6azqZQ92C6HA9-0/edit?usp=sharing
 
 ## AI-Use Disclosure
 
