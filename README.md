@@ -43,6 +43,35 @@ bunx prettier --check .   # format check
 
 Configure the team's Supabase URL and publishable key in `.env.local`, then open http://localhost:3000.
 
+### Demo accounts
+
+`scripts/seed-demo-data.mjs` seeds 9 `@partnermatcher.demo` accounts with goals, availability, connections, and favorites, for demoing or recording without creating real data by hand:
+
+```bash
+node scripts/seed-demo-data.mjs
+```
+
+Safe to re-run — it deletes any existing `@partnermatcher.demo` accounts first, then recreates all of them. Password for every account below: **`Demo1234!`**
+
+| Email                        | Name           | Role in the seed data                                                                  |
+| ---------------------------- | -------------- | -------------------------------------------------------------------------------------- |
+| `jordan@partnermatcher.demo` | Jordan Rivera  | Presenter account — goals, requests, sessions, and favorites all revolve around Jordan |
+| `avery@partnermatcher.demo`  | Avery Chen     | Matches Jordan's course goal                                                           |
+| `sofia@partnermatcher.demo`  | Sofia Martinez | Jordan's accepted connection — used for chat, video, and study sessions                |
+| `marcus@partnermatcher.demo` | Marcus Johnson | Exam-prep match with an urgency-boosted score                                          |
+| `priya@partnermatcher.demo`  | Priya Nair     | Chicago timezone, skill-practice goal — demonstrates timezone handling                 |
+| `daniel@partnermatcher.demo` | Daniel Okafor  | Rejected connection request                                                            |
+| `emma@partnermatcher.demo`   | Emma Rodriguez | Matching paused (US-16) — hidden from new searches until resumed                       |
+| `liam@partnermatcher.demo`   | Liam O'Brien   | Private/unlisted goal — hidden from match results                                      |
+| `zara@partnermatcher.demo`   | Zara Ahmed     | Pending connection request                                                             |
+
+For the Sprint 6 stories (US-28–US-32: group chat/video, reminders, block/report, calendar, session experience), the seed script does not create groups, blocks, or reports — add those live, and give one account an admin row to reach `/admin/reports`:
+
+```sql
+insert into public.app_admins (user_id)
+select id from auth.users where email = 'priya@partnermatcher.demo';
+```
+
 ### Environment variables
 
 | Variable                                                                            | Required?                  | Enables                                                                                     |
